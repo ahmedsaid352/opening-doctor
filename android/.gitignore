@@ -103,3 +103,4 @@ app/src/main/res/xml/config.xml
 # release signing (never commit)
 keystore.properties
 *.jks
+.kotlin/
