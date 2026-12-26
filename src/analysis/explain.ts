@@ -38,6 +38,11 @@ export function fallbackText(lang: Lang, best: string, line: string[]): string {
   return lang === 'en' ? `Better: ${best}. Line: ${l}.` : `الأفضل: ${iso(best)}. التكملة: ${iso(l)}.`;
 }
 
+export function lineText(lang: Lang, line: string[]): string {
+  const l = line.join(' ');
+  return lang === 'en' ? `Line: ${l}.` : `التكملة: ${iso(l)}.`;
+}
+
 export function explain(lang: Lang, facts: Fact[], best: string, line: string[]): string[] {
   return facts.length ? facts.map(f => factText(lang, f)) : [fallbackText(lang, best, line)];
 }

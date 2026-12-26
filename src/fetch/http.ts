@@ -1,13 +1,14 @@
 // Sequential HTTP with polite retry on 429. The actual GET is injected so Android can use
 // Capacitor's native HTTP (which can send our own User-Agent; Chess.com requires one) and tests can mock it.
 
+import { APP_VERSION, SUPPORT_EMAIL } from '../config';
 import { FetchError } from '../games/types';
 
 export interface HttpResponse { status: number; text: string; headers: Record<string, string> }
 export type HttpGet = (url: string, headers: Record<string, string>, signal?: AbortSignal) => Promise<HttpResponse>;
 
 /** Identifies the app to the APIs, as Chess.com asks (no personal data). */
-export const APP_USER_AGENT = 'ChessAnalyzer/0.1 (open-source opening coach, GPL-3.0)';
+export const APP_USER_AGENT = `ChessAnalyzer/${APP_VERSION} (Android; open-source; contact: ${SUPPORT_EMAIL})`;
 
 export const browserGet: HttpGet = async (url, headers, signal) => {
   // Browsers send their own User-Agent; setting one would add a CORS preflight in some browsers.
