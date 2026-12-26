@@ -100,7 +100,10 @@ export function buildCoachReport(
   const openings = buildReport(games);
   const firstMistake = new Map<string, MoveVerdict>();
   for (const v of verdicts) if (CLASS_RANK[v.cls] >= 2 && !firstMistake.has(v.gameId)) firstMistake.set(v.gameId, v);
-  const weakLines: WeakLine[] = openings.weakest.filter(w => w.scorePct <= 50).map(w => {
+  const weakSrc = openings.weakest.filter(w => w.scorePct <= 50);
+  // a variation that covers exactly the same games as its opening adds nothing
+  const weakDedup = weakSrc.filter(w => !weakSrc.some(o => o !== w && o.color === w.color && w.name.startsWith(`${o.name}:`) && o.games === w.games));
+  const weakLines: WeakLine[] = weakDedup.map(w => {
     const counts = new Map<string, MoveVerdict[]>();
     for (const id of w.gameIds) {
       const v = firstMistake.get(id);
