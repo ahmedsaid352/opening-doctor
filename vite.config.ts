@@ -9,9 +9,9 @@ export default defineConfig({
     // a Cloudflare quick tunnel (cloudflared) gives a *.trycloudflare.com link for testers outside the LAN
     allowedHosts: ['.trycloudflare.com'],
     proxy: {
-      '/dev-proxy/chesscom': {
+      '/cc': {
         target: 'https://api.chess.com', changeOrigin: true,
-        rewrite: p => p.replace(/^\/dev-proxy\/chesscom/, ''),
+        rewrite: p => p.replace(/^\/cc/, ''),
         headers: { 'User-Agent': 'OpeningDoctor/dev (open-source; local testing)' },
       },
     },
