@@ -563,4 +563,6 @@ export const setLang = (l: Lang) => {
 };
 export const getLang = () => lang;
 export const t = () => (lang === 'ar' ? ar : en);
+/** The strings of one language, without changing the page (build scripts). */
+export const dict = (l: Lang) => (l === 'ar' ? ar : en);
 export const defaultLang = (): Lang => (navigator.language?.toLowerCase().startsWith('ar') ? 'ar' : 'en');

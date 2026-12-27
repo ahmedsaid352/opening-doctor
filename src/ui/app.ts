@@ -1729,7 +1729,10 @@ export async function start() {
   const settings = await load<{ lang?: Lang; theme?: ThemeMode }>(KEYS.settings, {});
   themeMode = settings.theme ?? 'auto';
   applyTheme();
-  setLang(settings.lang ?? defaultLang());
+  // links from the site's opening pages: /?lang=ar&open=carokann opens that opening in that language
+  const qs = new URLSearchParams(location.search);
+  const qLang = qs.get('lang') === 'ar' || qs.get('lang') === 'en' ? (qs.get('lang') as Lang) : null;
+  setLang(qLang ?? settings.lang ?? defaultLang());
   profile = await load(KEYS.profile, profile);
   report = await load<CoachReport | null>(KEYS.report, null);
   if (report && report.version !== 9) { report = null; notice = esc(t().oldReport); }
@@ -1743,7 +1746,10 @@ export async function start() {
   prevBlunder = await load<number | null>(KEYS.prevBlunder, null);
   queue = await load(KEYS.queue, emptyQueue());
   stack = [report ? 'report' : 'onboard'];
-  if (await load<boolean>(KEYS.running, false)) {
+  const openId = qs.get('open'), deep = openId ? LIBRARY.find(o => o.id === openId) : undefined;
+  if (deep) { libOpening = deep; stack = ['library', 'opening']; }
+  if (qs.has('open') || qs.has('lang')) history.replaceState(null, '', location.pathname);
+  if (!deep && await load<boolean>(KEYS.running, false)) {
     // the last analysis was cut off (page reloaded or closed): back to the form, ready to go on
     void save(KEYS.running, false);
     notice = esc(t().resumeRun);
