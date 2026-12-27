@@ -101,6 +101,8 @@ function page(l: Lang, o: { path: string; alt: string; title: string; desc: stri
 <meta property="og:title" content="${esc(o.title)}"><meta property="og:description" content="${esc(o.desc)}">
 <meta property="og:url" content="${SITE}${o.path}"><meta property="og:type" content="article"><meta property="og:locale" content="${l === 'ar' ? 'ar_EG' : 'en_US'}">
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
+<meta name="google-adsense-account" content="ca-pub-9939843540754952">
+<script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-9939843540754952" crossorigin="anonymous"></script>
 <style>${CSS}</style>
 ${(o.jsonld ?? []).map(j => `<script type="application/ld+json">${JSON.stringify(j)}</script>`).join('\n')}
 </head>
@@ -182,8 +184,11 @@ const appLd = (l: Lang) => ({
 const write = (rel: string, html: string) => { const f = DIST + rel; mkdirSync(f.slice(0, f.lastIndexOf('/')), { recursive: true }); writeFileSync(f, html); };
 
 // home (en): the built index.html with the text block and alternates
+// AdSense goes on the web build only: the Android app is built from the same index.html and uses AdMob
+const ADSENSE = '<meta name="google-adsense-account" content="ca-pub-9939843540754952">\n  <script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-9939843540754952" crossorigin="anonymous"></script>';
 let index = readFileSync(DIST + 'index.html', 'utf8');
 index = index
+  .replace('</head>', `  ${ADSENSE}\n</head>`)
   .replace('<div id="app"></div>', `<div id="app">${homeBlock('en', '/')}</div>`)
   .replace('<link rel="canonical" href="https://openingdoctor.com/" />',
     `<link rel="canonical" href="${SITE}/" />\n  <link rel="alternate" hreflang="en" href="${SITE}/" />\n  <link rel="alternate" hreflang="ar" href="${SITE}/ar" />\n  <link rel="alternate" hreflang="x-default" href="${SITE}/" />\n  <script type="application/ld+json">${JSON.stringify(appLd('en'))}</script>`);
