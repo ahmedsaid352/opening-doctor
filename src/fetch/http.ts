@@ -8,7 +8,7 @@ export interface HttpResponse { status: number; text: string; headers: Record<st
 export type HttpGet = (url: string, headers: Record<string, string>, signal?: AbortSignal) => Promise<HttpResponse>;
 
 /** Identifies the app to the APIs, as Chess.com asks (no personal data). */
-export const APP_USER_AGENT = `ChessAnalyzer/${APP_VERSION} (Android; open-source; contact: ${SUPPORT_EMAIL})`;
+export const APP_USER_AGENT = `OpeningDoctor/${APP_VERSION} (Android; open-source; contact: ${SUPPORT_EMAIL})`;
 
 export const browserGet: HttpGet = async (url, headers, signal) => {
   // Browsers send their own User-Agent; setting one would add a CORS preflight in some browsers.

@@ -1,14 +1,14 @@
-# Google Play listing: Opening Coach
+# Google Play listing: Opening Doctor
 
 Category: Games > Board. Tags: chess, education. Contains ads: yes. In-app purchases: no.
 Target audience: 13+ (do NOT join "Designed for Families"). Package: app.chessanalyzer.coach (stays; users never see it)
 
 ## English (en-US)
-**Title (≤30):** Opening Coach: Fix Your Chess
+**Title (≤30):** Opening Doctor: Chess Coach
 **Short description (≤80):** Find the opening move that keeps costing you games, and learn to punish theirs.
 
 **Full description:**
-Type your Chess.com or Lichess username. Opening Coach checks your recent games with a real chess engine, on your phone, and tells you the one opening move you keep getting wrong, with the better move and a drill to fix it.
+Type your Chess.com or Lichess username. Opening Doctor checks your recent games with a real chess engine, on your phone, and tells you the one opening move you keep getting wrong, with the better move and a drill to fix it.
 
 What you get:
 • Your #1 opening leak: the move you repeat, how often it cost you, and the better move on a board.
@@ -18,16 +18,16 @@ What you get:
 • Analyze any single game move by move and try your own ideas on the board.
 
 Free, with no subscription and no daily limit. The analysis runs on your phone; your games are not uploaded to us.
-Free software under GPL-3.0, powered by the Stockfish engine. Source code: https://github.com/ahmedsaid352/opening-coach
+Free software under GPL-3.0, powered by the Stockfish engine. Source code: https://github.com/ahmedsaid352/opening-doctor
 
 Not affiliated with Chess.com or Lichess.
 
 ## العربية (ar)
-**العنوان (≤30):** مدرب الافتتاحيات: شطرنج
+**العنوان (≤30):** دكتور الافتتاحيات: شطرنج
 **وصف قصير:** اعرف النقلة اللي بتخسّرك في الافتتاح، واتعلم تعاقب أخطاء خصمك
 
 **الوصف الكامل:**
-اكتب اسمك في Chess.com أو Lichess. مدرب الافتتاحيات بيفحص آخر ماتشاتك بمحرك شطرنج حقيقي على موبايلك، ويقولك النقلة اللي بتغلط فيها كل مرة في الافتتاح، والنقلة الأحسن، وتمرين يصلّحها.
+اكتب اسمك في Chess.com أو Lichess. دكتور الافتتاحيات بيفحص آخر ماتشاتك بمحرك شطرنج حقيقي على موبايلك، ويقولك النقلة اللي بتغلط فيها كل مرة في الافتتاح، والنقلة الأحسن، وتمرين يصلّحها.
 
 هتلاقي:
 • أكبر ثغرة عندك: النقلة اللي بتكررها، وكلفتك قد إيه، والنقلة الأحسن على الرقعة.
@@ -37,7 +37,7 @@ Not affiliated with Chess.com or Lichess.
 • حلّل أي ماتش نقلة بنقلة، وجرّب أفكارك على الرقعة.
 
 مجاني، من غير اشتراك ولا حد يومي. التحليل بيحصل على موبايلك، وماتشاتك مش بتترفع عندنا.
-برنامج حر برخصة GPL-3.0 وبيستخدم محرك Stockfish. الكود: https://github.com/ahmedsaid352/opening-coach
+برنامج حر برخصة GPL-3.0 وبيستخدم محرك Stockfish. الكود: https://github.com/ahmedsaid352/opening-doctor
 
 التطبيق مش تابع لـ Chess.com ولا Lichess.
 

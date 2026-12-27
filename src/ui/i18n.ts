@@ -2,7 +2,7 @@
 export type Lang = 'en' | 'ar';
 
 const en = {
-  appName: 'Opening Coach',
+  appName: 'Opening Doctor',
   tagline: 'Find where your openings leak, and fix them',
   site: 'Where do you play?',
   username: 'Your username',
@@ -281,7 +281,7 @@ type Dict = typeof en;
 const marrat = (n: number) => (n === 1 ? 'مرة واحدة' : n === 2 ? 'مرتين' : n <= 10 ? `${n} مرات` : `${n} مرة`);
 
 const ar: Dict = {
-  appName: 'مدرب الافتتاحيات',
+  appName: 'دكتور الافتتاحيات',
   tagline: 'اعرف افتتاحياتك بتخسر فين، وصلّحها',
   site: 'بتلعب فين؟',
   username: 'اسم المستخدم',

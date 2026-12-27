@@ -12,7 +12,7 @@ export default defineConfig({
       '/dev-proxy/chesscom': {
         target: 'https://api.chess.com', changeOrigin: true,
         rewrite: p => p.replace(/^\/dev-proxy\/chesscom/, ''),
-        headers: { 'User-Agent': 'ChessAnalyzer/dev (open-source; local testing)' },
+        headers: { 'User-Agent': 'OpeningDoctor/dev (open-source; local testing)' },
       },
     },
   },

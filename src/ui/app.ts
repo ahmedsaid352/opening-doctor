@@ -1693,10 +1693,10 @@ function renderAbout() {
   root.innerHTML = `
   ${topbar(esc(T.licensesTitle), true)}
   <main class="about" dir="ltr">
-    <h2>Opening Coach ${esc(APP_VERSION)}</h2>
+    <h2>Opening Doctor ${esc(APP_VERSION)}</h2>
     <p>Free software under the GNU General Public License v3 or later. You may copy, change and share it under that license. Source code: <a href="${esc(SOURCE_URL)}" target="_blank" rel="noopener">${esc(SOURCE_URL)}</a>.</p>
     <p>Written offer: for at least three years from the date you received this app, the complete corresponding source code of any version we distributed is available at the address above, or on request by email at no charge beyond the cost of shipping.</p>
-    <p>Additional permission (GPL section 7): as the copyright holder of the Opening Coach code, the author permits linking it with the Google Mobile Ads SDK and Google Play services. This permission does not apply to third-party GPL code such as Stockfish, which runs as a separate program.</p>
+    <p>Additional permission (GPL section 7): as the copyright holder of the Opening Doctor code, the author permits linking it with the Google Mobile Ads SDK and Google Play services. This permission does not apply to third-party GPL code such as Stockfish, which runs as a separate program.</p>
     <h3>Included software</h3>
     <ul>
       <li><b>Stockfish 19</b> chess engine, GPL-3.0, by the Stockfish developers. <a href="https://github.com/official-stockfish/Stockfish" target="_blank" rel="noopener">github.com/official-stockfish/Stockfish</a>. Runs unmodified as a separate program.</li>

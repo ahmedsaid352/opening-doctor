@@ -1,4 +1,4 @@
-# Opening Coach
+# Opening Doctor
 
 A free chess opening coach for club players (Android, and web). It analyzes a player's finished games from Chess.com
 or Lichess with Stockfish on the device and shows where they lose in the opening: the #1 leak, repeated mistakes,
@@ -43,10 +43,10 @@ that forwards `api.chess.com/pub/` requests with an honest User-Agent (planned: 
 ## License
 GPL-3.0-or-later (see COPYING).
 
-Additional permission under GNU GPL version 3 section 7: as the copyright holder of the Opening Coach code, the
+Additional permission under GNU GPL version 3 section 7: as the copyright holder of the Opening Doctor code, the
 author grants permission to link or combine this code with the Google Mobile Ads SDK and Google Play services
 libraries, and to convey the result, without those libraries being subject to the GPL. This permission covers only
-the Opening Coach code, not third-party GPL code. Stockfish runs unmodified as a separate program (Web Worker, UCI).
+the Opening Doctor code, not third-party GPL code. Stockfish runs unmodified as a separate program (Web Worker, UCI).
 
 Third-party: Stockfish 19 and stockfish.js (GPL-3.0, public/stockfish/), chess.js (BSD-2-Clause), opening names
 lichess-org/chess-openings (CC0-1.0), cburnett pieces (GPLv2+, public/pieces/LICENSE.txt), IBM Plex fonts (OFL-1.1),

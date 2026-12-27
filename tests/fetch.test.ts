@@ -25,7 +25,7 @@ describe('chess.com', () => {
   it('newest months first, stops at the count, one request at a time, sends the app User-Agent', async () => {
     const urls: string[] = []; let inFlight = 0, maxInFlight = 0;
     const get: HttpGet = async (url, headers) => {
-      expect(headers['User-Agent']).toMatch(/ChessAnalyzer/);
+      expect(headers['User-Agent']).toMatch(/OpeningDoctor/);
       urls.push(url); inFlight++; maxInFlight = Math.max(maxInFlight, inFlight);
       await new Promise(r => setTimeout(r, 1)); inFlight--;
       if (url.endsWith('/archives')) return ok({ archives: ['a/2026/10', 'a/2026/11', 'a/2026/12'].map(m => `https://x/${m}`) });
