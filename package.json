@@ -8,7 +8,8 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "test": "vitest run",
-    "openings": "tsx scripts/build-openings.ts"
+    "openings": "tsx scripts/build-openings.ts",
+    "deploy": "vite build && wrangler deploy"
   },
   "dependencies": {
     "@capacitor-community/admob": "^9.1.2",
