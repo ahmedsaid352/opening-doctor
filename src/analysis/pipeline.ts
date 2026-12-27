@@ -11,6 +11,8 @@ import { detectFacts, type Fact } from './facts';
 
 export const MAX_PLY = 30;
 export const PASS_B_COUNT = 15;
+/** extra deep checks for moves that leave the opening book */
+export const PASS_B_BOOK = 12;
 /** a move within this win% of the best is accepted in drills */
 export const ACCEPT_WITHIN = 5;
 
@@ -83,6 +85,15 @@ export interface AnalyseOptions {
   onProgress?: (p: Progress) => void;
   signal?: AbortSignal;
   now?: () => number;
+  /** how many positions may be searched at the same time (one per engine) */
+  parallel?: number;
+}
+
+/** Runs fn over the items, at most `limit` at a time. */
+async function eachLimit<T>(items: T[], limit: number, fn: (item: T) => Promise<void>): Promise<void> {
+  let next = 0;
+  const runner = async () => { while (next < items.length) await fn(items[next++]); };
+  await Promise.all(Array.from({ length: Math.max(1, Math.min(limit, items.length)) }, runner));
 }
 
 export async function analyseMoves(moves: UserMove[], o: AnalyseOptions): Promise<MoveVerdict[]> {
@@ -109,7 +120,7 @@ export async function analyseMoves(moves: UserMove[], o: AnalyseOptions): Promis
   };
   const totalA = fens.size;
   report('A', totalA);
-  for (const [key, fen] of fens) {
+  await eachLimit([...fens], o.parallel ?? 1, async ([key, fen]) => {
     if (o.signal?.aborted) throw new DOMException('aborted', 'AbortError');
     const t = terminalCp(fen);
     if (t !== null) evals.set(key, { lines: [{ multipv: 1, cp: t, depth: 0, pv: [] }], nodes: 0 });
@@ -120,7 +131,7 @@ export async function analyseMoves(moves: UserMove[], o: AnalyseOptions): Promis
     }
     done++;
     report('A', totalA);
-  }
+  });
 
   const verdict = (m: UserMove, pre: EvalResult, post: EvalResult, deep: boolean): MoveVerdict => {
     const best = pre.lines[0];
@@ -150,12 +161,21 @@ export async function analyseMoves(moves: UserMove[], o: AnalyseOptions): Promis
     if (!deepKeys.includes(k)) deepKeys.push(k);
     if (deepKeys.length >= PASS_B_COUNT) break;
   }
+  // also every costly departure from the opening book: the report leads with these, so they must be sure
+  const departures = verdicts.filter(v => v.bookMove && v.loss >= 4).sort((a, b) => b.loss - a.loss);
+  let extra = 0;
+  for (const v of departures) {
+    const k = `${v.keyBefore}|${v.uci}`;
+    if (deepKeys.includes(k)) continue;
+    deepKeys.push(k);
+    if (++extra >= PASS_B_BOOK) break;
+  }
   const deepPos = new Map<string, string>();
   for (const v of verdicts) if (deepKeys.includes(`${v.keyBefore}|${v.uci}`)) { deepPos.set(v.keyBefore, v.fenBefore); deepPos.set(v.keyAfter, v.fenAfter); }
   const deepEvals = new Map<string, EvalResult>();
   done = 0;
   const totalB = deepPos.size;
-  for (const [key, fen] of deepPos) {
+  await eachLimit([...deepPos], o.parallel ?? 1, async ([key, fen]) => {
     if (o.signal?.aborted) throw new DOMException('aborted', 'AbortError');
     const t = terminalCp(fen);
     if (t !== null) deepEvals.set(key, { lines: [{ multipv: 1, cp: t, depth: 0, pv: [] }], nodes: 0 });
@@ -166,7 +186,7 @@ export async function analyseMoves(moves: UserMove[], o: AnalyseOptions): Promis
     }
     done++;
     report('B', totalB);
-  }
+  });
   return verdicts.map(v => {
     const pre = deepEvals.get(v.keyBefore), post = deepEvals.get(v.keyAfter);
     const out = pre && post && deepKeys.includes(`${v.keyBefore}|${v.uci}`) ? verdict(v, pre, post, true) : v;

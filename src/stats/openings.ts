@@ -48,13 +48,15 @@ export interface OpeningStat extends Tally {
   /** points per game, win 1, draw ½ (0..100) */
   scorePct: number;
   smallSample: boolean;
+  /** the opening is the opponent's choice (Englund Gambit in your 1.d4 games): show it as "vs …" */
+  theirs?: boolean;
   variations: OpeningStat[];
   gameIds: string[];
 }
 
 const addOutcome = (t: Tally, o: Outcome) => { t.games++; t[o]++; };
 
-function finish(t: Tally & { key: string; name: string; eco: string; color: Color; gameIds: string[] }, variations: OpeningStat[] = []): OpeningStat {
+function finish(t: Tally & { key: string; name: string; eco: string; color: Color; gameIds: string[]; theirs?: boolean }, variations: OpeningStat[] = []): OpeningStat {
   const pct = (x: number) => (t.games ? Math.round((x / t.games) * 1000) / 10 : 0);
   return {
     ...t, winPct: pct(t.win), drawPct: pct(t.draw), lossPct: pct(t.loss),
@@ -71,7 +73,7 @@ export interface OpeningReport {
 }
 
 export function buildReport(games: GameRecord[]): OpeningReport {
-  type Acc = Tally & { key: string; name: string; eco: string; color: Color; gameIds: string[] };
+  type Acc = Tally & { key: string; name: string; eco: string; color: Color; gameIds: string[]; theirs?: boolean };
   const fam = new Map<string, Acc>();
   const vars = new Map<string, Acc>();
   const overall: Record<Color, Acc> = {
@@ -91,6 +93,11 @@ export function buildReport(games: GameRecord[]): OpeningReport {
     const tag = classify(g.moves);
     if (!tag) { unnamed++; continue; }
     const f = get(fam, `${g.userColor}|${tag.family}`, tag.family, tag.eco.slice(0, 1), g.userColor);
+    if (f.theirs === undefined) {
+      // whoever played the move that first names the opening chose it
+      const root = familyRoot(g.moves, tag.family);
+      if (root) f.theirs = (root.length % 2 === 1 ? 'white' : 'black') !== g.userColor;
+    }
     addOutcome(f, g.outcome); f.gameIds.push(g.id);
     familyOf.set(`${g.userColor}|${tag.name}`, tag.family);
     const v = get(vars, `${g.userColor}|${tag.name}`, tag.name, tag.eco, g.userColor);
@@ -113,4 +120,17 @@ export function buildReport(games: GameRecord[]): OpeningReport {
     .filter(s => (seen.has(s.color + s.name) ? false : (seen.add(s.color + s.name), true)))
     .slice(0, 5);
   return { total: games.length, unnamed, byColor, weakest };
+}
+
+/** The moves that first reach a position of `family` in this game (the opening's own start), or null. */
+export function familyRoot(moves: string[], family: string): string[] | null {
+  const chess = new Chess();
+  for (let i = 0; i < Math.min(moves.length, MAX_PLY); i++) {
+    try { chess.move(moves[i]); } catch { return null; }
+    const hit = OPENINGS[positionKey(chess.fen())];
+    if (!hit) continue;
+    const [base, variation = ''] = hit[1].split(/:\s*/, 2);
+    if ((SYSTEMS.find(s => variation.includes(s)) ?? base) === family) return moves.slice(0, i + 1);
+  }
+  return null;
 }

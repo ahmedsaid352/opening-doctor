@@ -2,7 +2,8 @@
 import type { CoachReport, Drill } from './coach';
 
 export const OWN_CONTINUATION_MOVES = 4;
-export const MAX_MISSES = 2;
+/** after this many wrong tries the answer is shown (the player still has to play it) */
+export const MAX_MISSES = 3;
 export const NEW_PER_DAY = 5;
 
 export type DrillStep = 'find' | 'continue' | 'done';
@@ -28,15 +29,16 @@ export function checkMove(s: DrillState, uci: string): MoveCheck {
   const expected = d.line[ownIndex(s.step)];
   const ok = s.step === 0 ? d.accepted.includes(uci) || uci === expected : uci === expected;
   if (!ok) {
+    // no limit on tries: a drill never fails, it only counts the misses (and shows the answer after a few)
     s.misses++;
-    if (s.misses >= MAX_MISSES) { s.revealed = true; s.status = 'failed'; return { ok: false, finished: true, answer: expected }; }
-    return { ok: false, finished: false, hint: expected.slice(0, 2) };
+    if (s.misses >= MAX_MISSES) s.revealed = true;
+    return { ok: false, finished: false, hint: expected.slice(0, 2), answer: s.revealed ? expected : undefined };
   }
   // an accepted alternative to the engine's first choice: the line no longer applies, so the drill is solved
   if (s.step === 0 && uci !== expected) { s.status = 'solved'; return { ok: true, finished: true }; }
   s.step++;
   if (s.step >= ownMovesTotal(d) || !d.line[ownIndex(s.step)]) {
-    s.status = s.misses ? 'failed' : 'solved';
+    s.status = 'solved'; // misses are counted in s.misses
     return { ok: true, finished: true, reply: d.line[ownIndex(s.step) - 1] };
   }
   return { ok: true, finished: false, reply: d.line[ownIndex(s.step) - 1] };
@@ -50,6 +52,7 @@ const dayOf = (t: number) => new Date(t).toISOString().slice(0, 10);
 /** Today's drills: missed ones first, then new ones (max 5 new a day), ordered by the report's priorities. */
 export function todaysDrills(report: CoachReport, q: QueueState, now = Date.now(), max = 5): string[] {
   const order = [
+    ...(report.openingLeaks ?? []).map(l => l.drillId),
     ...report.top3.map(t => t.drillId).filter((x): x is string => !!x),
     ...(report.hero ? [report.hero.drillId] : []),
     ...report.repeated.map(r => r.drillId),

@@ -1,75 +1,247 @@
 // The app: screens, navigation, the analysis run. Plain DOM, no framework.
 import { App as CapApp } from '@capacitor/app';
-import { buildCoachReport, type CoachReport, type Drill } from '../analysis/coach';
+import { Chess } from 'chess.js';
+import { isBookMove } from '../analysis/book';
+import { buildCoachReport, type CoachReport, type Drill, type MainOpening } from '../analysis/coach';
 import { checkMove, emptyQueue, recordResult, startDrill, todaysDrills, type DrillState, type QueueState } from '../analysis/drill';
-import { explain, factText, lineText } from '../analysis/explain';
+import { factText, lineText } from '../analysis/explain';
+import { bookLines, diverseLines, diverseTopLines, explorer, formatLine, lineFit, ownBranch, uciToSan, type LinesResult, type PopularLine } from '../analysis/lines';
 import { analyseMoves, extractUserMoves, type Progress } from '../analysis/pipeline';
+import { fullLine, gainOf, loadPunish, mistakesOnLine, rank, punisherOf, punishForOpening, punishInGames, punishNow, sharePct, type PunishEntry, type PunishInGames } from '../analysis/punish';
+import { libText, LIBRARY, MOVE_RE, type LibOpening } from '../data/library';
+import LIB_LINES from '../data/libLines.json';
+import { BAD, CLASS_SYMBOL, judgeMove, lineMaterial, reviewGame, REVIEW_CLASSES, type GameReview, type ReviewClass, type ReviewedMove } from '../analysis/review';
 import { APP_VERSION, PRIVACY_URL, SOURCE_URL } from '../config';
 import { idbCache, memoryCache } from '../engine/cache';
-import { nodeBudget, UciEngine } from '../engine/uci';
+import { liveEval, liveEvalNodes, liveNodes, livePoolCount, poolSize, stableNodes, warmPool } from '../engine/live';
+import { UciEngine } from '../engine/uci';
+import { winPct } from '../engine/winpct';
 import { workerPort } from '../engine/workerPort';
 import { fetchGames } from '../fetch';
-import { FetchError, type Color, type Site, type TimeClass } from '../games/types';
-import { initAds, maybeInterstitialOnAnalyze, privacyOptionsAvailable, setBanner, showPrivacyOptions } from '../platform/ads';
+import { positionKey } from '../games/position';
+import { FetchError, type Color, type GameRecord, type Site, type TimeClass } from '../games/types';
+import { freeReviewLeft, initAds, maybeInterstitialOnAnalyze, privacyOptionsAvailable, setBanner, showPrivacyOptions, showRewarded, useFreeReview } from '../platform/ads';
 import { listenLichessLogin, startLichessLogin } from '../platform/lichessLogin';
 import { httpGet, isNative } from '../platform/native';
 import { KEYS, load, remove, save } from '../platform/storage';
-import type { OpeningStat } from '../stats/openings';
+import { classify, type OpeningStat } from '../stats/openings';
 import { Board, type Arrow } from './board';
 import { defaultLang, getLang, setLang, t, type Lang } from './i18n';
 
 interface Profile { site: Site; username: string; count: number; timeClass: TimeClass | 'all' }
-type Screen = 'onboard' | 'progress' | 'report' | 'drill' | 'settings' | 'about';
+type Screen = 'onboard' | 'progress' | 'report' | 'drill' | 'settings' | 'about' | 'games' | 'review' | 'explore' | 'lines' | 'line' | 'library' | 'opening';
 
 const root = document.getElementById('app')!;
 const esc = (s: string | number) => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 const ltr = (s: string | number) => `<bdi dir="ltr">${esc(s)}</bdi>`;
+/** Opening names in the reader's language when we know the Arabic name (the data names openings in English). */
+const AR_NAMES: Record<string, string> = {
+  "Queen's Pawn Game": 'افتتاح بيدق الوزير', "King's Pawn Game": 'افتتاح بيدق الملك', 'English Defense': 'الدفاع الإنجليزي',
+  'Four Knights Game': 'افتتاح الأحصنة الأربعة', 'Three Knights Opening': 'افتتاح الأحصنة الثلاثة', "Bishop's Opening": 'افتتاح الفيل',
+  'Modern Defense': 'الدفاع الحديث', 'Pirc Defense': 'دفاع بيرك', 'Alekhine Defense': 'دفاع أليخين', 'Indian Defense': 'الدفاع الهندي',
+  "Queen's Gambit Declined": 'جامبيت الوزير المرفوض', "Queen's Gambit Accepted": 'جامبيت الوزير المقبول', 'Italian Game': 'الافتتاح الإيطالي',
+  'Center Game': 'افتتاح المركز', 'Ponziani Opening': 'افتتاح بونزياني', "King's Gambit": 'جامبيت الملك', 'Nimzo-Indian Defense': 'الدفاع النمزو هندي',
+  "Queen's Indian Defense": 'دفاع الوزير الهندي', 'Grünfeld Defense': 'دفاع جرونفيلد', 'Benoni Defense': 'دفاع بينوني', 'Owen Defense': 'دفاع أوين',
+  'Zukertort Opening': 'افتتاح زوكرتورت', 'Réti Opening': 'افتتاح ريتي', 'Bird Opening': 'افتتاح بيرد', 'Nimzo-Larsen Attack': 'هجوم نمزو لارسن',
+};
+const openingName = (name: string) => {
+  if (getLang() !== 'ar' || !name) return name;
+  const lib = LIBRARY.find(o => o.name === name);
+  return lib?.nameAr ?? AR_NAMES[name] ?? name;
+};
+/** an opening name in running text: its own direction (Arabic or Latin) */
+const nm = (name: string, theirs = false) => `<bdi>${esc(theirs ? t().vsOpening(openingName(name)) : openingName(name))}</bdi>`;
+/** Escaped text with every chess move kept left-to-right (needed inside Arabic sentences). */
+const rich = (s: string) => esc(s).replace(MOVE_RE, x => `<bdi dir="ltr">${x}</bdi>`);
+const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 
 let profile: Profile = { site: 'chesscom', username: '', count: 30, timeClass: 'all' };
 let report: CoachReport | null = null;
+let games: GameRecord[] = [];
 let prevBlunder: number | null = null;
 let queue: QueueState = emptyQueue();
 let stack: Screen[] = [];
 let boards: Board[] = [];
 let abort: AbortController | null = null;
 let notice = '';
+/** bumps on every render, so timers and engine answers from a screen that is gone do nothing */
+let epoch = 0;
 
 function clearBoards() { boards.forEach(b => b.destroy()); boards = []; }
 
 function go(s: Screen, replace = false) {
-  if (replace) stack[stack.length - 1] = s; else stack.push(s);
+  if (s === 'line' && stack[stack.length - 1] !== 'line') lineReturn.length = 0;
+  if (replace) stack[stack.length - 1] = s;
+  else {
+    stack.push(s);
+    // in a browser each screen gets a history entry (made right after a tap, so the back gesture really uses it)
+    if (!isNative()) history.pushState({ app: stack.length }, '');
+  }
   render();
+}
+/** The app's own back buttons: in a browser go through the history, so it stays in step with the screens. */
+function uiBack() {
+  if (!isNative() && history.state?.app) history.back();
+  else back();
 }
 
 function back(): boolean {
   if (stack[stack.length - 1] === 'progress') { abort?.abort(); }
   if (stack.length <= 1) return false;
-  stack.pop();
+  const left = stack.pop();
+  // a line opened from another line (a punishment from the main line): back to that line where it was
+  if (left === 'line' && stack[stack.length - 1] === 'line' && lineReturn.length) lineSel = lineReturn.pop()!;
   render();
   return true;
 }
 
 function render() {
+  epoch++;
   clearBoards();
   const s = stack[stack.length - 1];
   window.scrollTo(0, 0);
-  void setBanner(s === 'report');
-  document.body.classList.toggle('has-banner', isNative() && s === 'report');
-  ({ onboard: renderOnboard, progress: renderProgress, report: renderReport, drill: renderDrill, settings: renderSettings, about: renderAbout })[s]();
+  void setBanner(s === 'report' && stack.length === 1);
+  document.body.classList.toggle('has-banner', isNative() && s === 'report' && stack.length === 1);
+  ({
+    onboard: renderOnboard, progress: renderProgress, report: renderReport, drill: renderDrill, settings: renderSettings,
+    about: renderAbout, games: renderGames, review: renderReview, explore: renderExplore, lines: renderLines, line: renderLine,
+    library: renderLibrary, opening: renderOpening,
+  })[s]();
+  // the three main parts of the app, as tabs, on their root screens
+  const tab = TABS.find(x => x.screens.includes(s));
+  document.body.classList.toggle('has-tabs', !!tab && stack.length === 1);
+  if (tab && stack.length === 1) {
+    const T = t();
+    root.insertAdjacentHTML('beforeend', `<nav class="tabbar" aria-label="${esc(T.appName)}">${TABS.map(x => `
+      <button class="tab ${x === tab ? 'on' : ''}" data-tab="${x.id}" ${x === tab ? 'aria-current="page"' : ''}><svg viewBox="0 0 24 24" aria-hidden="true">${x.icon}</svg><span>${esc(T[x.label])}</span></button>`).join('')}</nav>`);
+    root.querySelectorAll<HTMLElement>('[data-tab]').forEach(b => (b.onclick = () => {
+      const id = b.dataset.tab;
+      stack = [id === 'openings' ? (report ? 'report' : 'onboard') : id === 'games' ? 'games' : 'library'];
+      render();
+    }));
+  }
 }
+
+const TABS: { id: string; label: 'tabOpenings' | 'tabGames' | 'tabLibrary'; screens: Screen[]; icon: string }[] = [
+  { id: 'openings', label: 'tabOpenings', screens: ['report', 'onboard'], icon: '<path d="M4 20V10l4-3 4 3v10M12 20v-6l4-3 4 3v6M3 20h18"/>' },
+  { id: 'games', label: 'tabGames', screens: ['games'], icon: '<circle cx="11" cy="11" r="6"/><path d="M16 16l4 4"/>' },
+  { id: 'library', label: 'tabLibrary', screens: ['library'], icon: '<path d="M4 5.5C6.5 4 9.5 4 12 5.5v14c-2.5-1.5-5.5-1.5-8 0zM20 5.5C17.5 4 14.5 4 12 5.5v14c2.5-1.5 5.5-1.5 8 0z"/>' },
+];
 
 const topbar = (title: string, withBack: boolean, extra = '') => `
   <header class="topbar">
     ${withBack ? `<button class="icon-btn" data-act="back" aria-label="${esc(t().back)}"><svg viewBox="0 0 24 24" class="flip"><path d="M15 5l-7 7 7 7"/></svg></button>` : '<span class="mark" aria-hidden="true"></span>'}
-    <h1>${esc(title)}</h1>
+    <h1>${title}</h1>
     ${extra}
   </header>`;
 
 const gear = () => `<button class="icon-btn" data-act="settings" aria-label="${esc(t().settings)}"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.8v2.6M12 18.6v2.6M2.8 12h2.6M18.6 12h2.6M5.5 5.5l1.8 1.8M16.7 16.7l1.8 1.8M5.5 18.5l1.8-1.8M16.7 7.3l1.8-1.8"/></svg></button>`;
 
+/** A small action button with an icon (used instead of bare text links). */
+const ICONS = {
+  train: '<path d="M5 12h4l2-5 3 10 2-5h3"/>',
+  try: '<path d="M4 20l4-1 10-10-3-3L5 16z"/><path d="M13 7l3 3"/>',
+  lines: '<path d="M5 19V5M5 7c5 0 5 5 10 5M5 7c5 0 5-2 10-2M15 5h4M15 12h4"/>',
+  review: '<circle cx="11" cy="11" r="6"/><path d="M16 16l4 4"/>',
+  why: '<circle cx="12" cy="12" r="8"/><path d="M9.6 9.5a2.5 2.5 0 1 1 3.4 2.3c-.7.3-1 .8-1 1.5M12 16.5v.1"/>',
+  play: '<path d="M8 5l11 7-11 7z"/>',
+  retry: '<path d="M5 12a7 7 0 1 0 2-5"/><path d="M5 4v4h4"/>',
+};
+const chip = (label: string, icon: keyof typeof ICONS, attrs: string, kind = '') =>
+  `<button class="chip ${kind}" ${attrs}><svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[icon]}</svg>${/^[\x20-\x7E]+$/.test(label) ? `<bdi dir="ltr">${esc(label)}</bdi>` : `<span>${rich(label)}</span>`}</button>`;
+
+const clsBadge = (c: ReviewClass) => `<span dir="ltr" class="badge cls-${c}" title="${esc(t().cls[c])}">${esc(CLASS_SYMBOL[c])}</span>`;
+
+
 function bindCommon() {
-  root.querySelectorAll<HTMLElement>('[data-act="back"]').forEach(b => (b.onclick = () => back()));
+  root.querySelectorAll<HTMLElement>('[data-act="library"]').forEach(b => (b.onclick = () => go('library')));
+  root.querySelectorAll<HTMLElement>('[data-act="back"]').forEach(b => (b.onclick = () => uiBack()));
   root.querySelectorAll<HTMLElement>('[data-act="settings"]').forEach(b => (b.onclick = () => go('settings')));
+}
+
+const $ = <T extends HTMLElement = HTMLElement>(sel: string) => root.querySelector<T>(sel);
+const on = (sel: string, fn: () => void) => { const el = $(sel); if (el) el.onclick = fn; };
+
+// ---------- explanations shared by review, explore and drills ----------
+function moverOf(m: ReviewedMove): 'w' | 'b' { return m.color === 'white' ? 'w' : 'b'; }
+
+/** "If you play it, your opponent wins a piece" / mates / position gets worse. */
+function punishText(m: ReviewedMove): string {
+  const T = t();
+  const me = moverOf(m);
+  if (m.mateAfter !== undefined && (me === 'w' ? m.mateAfter < 0 : m.mateAfter > 0)) return T.punishMate(Math.abs(m.mateAfter));
+  const d = lineMaterial(m.fenAfter, m.punishLine, me);
+  if (d <= -1) return T.punishMaterial(T.material(-d));
+  return T.punishPosition(Math.round(winPct(m.afterCp)));
+}
+
+function bestText(m: ReviewedMove): string {
+  const T = t();
+  if (m.bestMate) return T.bestMate(m.bestMate);
+  const d = lineMaterial(m.fenBefore, m.bestLine, moverOf(m));
+  if (d >= 1) return T.bestMaterial(T.material(d));
+  return T.bestPosition(Math.round(winPct(m.bestCp)));
+}
+
+/** The card under the board: class, why, best move, what the punishment is, and buttons. */
+function moveCard(m: ReviewedMove, opts: { tryHere?: boolean } = {}): string {
+  const T = t(), lang = getLang() as Lang;
+  const bad = BAD.includes(m.cls);
+  const notBest = m.uci !== m.bestUci && m.cls !== 'book';
+  return `<div class="move-card cls-edge-${m.cls}">
+    <p class="mc-head">${clsBadge(m.cls)}<b>${ltr(`${m.moveNumber}${m.color === 'white' ? '.' : '...'}${m.san}`)}</b> <span>${esc(T.cls[m.cls])}</span></p>
+    <p class="mc-why">${esc(T.clsWhy[m.cls])}</p>
+    ${bad ? `<p class="mc-punish">${esc(punishText(m))}</p>` : ''}
+    ${m.facts.map(f => `<p class="mc-fact">${esc(factText(lang, f))}</p>`).join('')}
+    ${notBest ? `<p class="mc-best">${esc(T.bestWas(m.bestSan))} ${esc(bestText(m))}</p>` : ''}
+    <div class="chips">
+      ${bad && m.punishLine.length ? chip(T.showPunish, 'why', 'data-line="punish"', 'warn') : ''}
+      ${notBest && m.bestLine.length ? chip(T.showBest, 'play', 'data-line="best"') : ''}
+      ${opts.tryHere ? chip(T.tryHere, 'try', 'data-act="try-here"') : ''}
+    </div>
+  </div>`;
+}
+
+/** Judges one move with the live engine, the same way a game review does. */
+async function judgeAt(fenBefore: string, uci: string): Promise<ReviewedMove | null> {
+  const c = new Chess(fenBefore);
+  let mv;
+  try { mv = c.move({ from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: (uci[4] as never) || 'q' }); } catch { return null; }
+  const pre = await liveEval(fenBefore, 'deep', 2);
+  const post = await liveEval(c.fen(), 'deep', 1);
+  const [, side, , , , full] = fenBefore.split(' ');
+  const ply = (Number(full) - 1) * 2 + (side === 'w' ? 1 : 2);
+  return judgeMove(fenBefore, mv, pre, post, { ply, book: isBookMove(positionKey(fenBefore), mv.san), prevCls: null });
+}
+const GOODISH: ReviewClass[] = ['brilliant', 'great', 'best', 'excellent', 'book'];
+const noteCls = (c: string) => (c === 'ok' ? t().notBestMove : t().cls[c as ReviewClass] ?? c);
+/** A short verdict under the board: badge, move, class and one line of why (and the punishment when bad). */
+function verdictHtml(cls: ReviewClass, san: string, m?: ReviewedMove): string {
+  const T = t();
+  const bad = BAD.includes(cls);
+  return `<div class="verdict cls-edge-${cls}"><p class="mc-head">${clsBadge(cls)}<b>${ltr(san)}</b> <span>${esc(T.cls[cls])}</span></p>
+    <p class="mc-why">${esc(T.clsWhy[cls])}</p>${m && bad ? `<p class="mc-punish">${esc(punishText(m))}</p>` : ''}</div>`;
+}
+/** Class of a move that is in the line we teach: book when the book knows it, else best. */
+const lineCls = (fenBefore: string, san: string): ReviewClass => (isBookMove(positionKey(fenBefore), san) ? 'book' : 'best');
+
+
+/** Plays a line on the board, one move at a time. Stops when the screen changes or `stop()` is called. */
+function playLine(board: Board, fen: string, uciLine: string[], first?: string) {
+  const my = epoch;
+  let stopped = false;
+  board.setFen(fen);
+  board.clearDecor();
+  (async () => {
+    if (first) { await sleep(350); if (stopped || my !== epoch) return; board.play(first); }
+    for (const u of uciLine.slice(0, 8)) {
+      await sleep(750);
+      if (stopped || my !== epoch) return;
+      if (!board.play(u)) return;
+      board.setArrows([{ from: u.slice(0, 2), to: u.slice(2, 4), color: 'line' }]);
+    }
+  })();
+  return { stop: () => { stopped = true; } };
 }
 
 // ---------- onboarding ----------
@@ -78,7 +250,7 @@ function renderOnboard() {
   const seg = (name: string, opts: [string, string][], val: string) =>
     `<div class="seg" role="radiogroup">${opts.map(([v, l]) => `<label><input type="radio" name="${name}" value="${v}" ${v === val ? 'checked' : ''}><span>${esc(l)}</span></label>`).join('')}</div>`;
   root.innerHTML = `
-  ${topbar(T.appName, stack.length > 1, gear())}
+  ${topbar(esc(T.appName), stack.length > 1, gear())}
   <main class="onboard">
     <section class="intro">
       <svg class="route-art" viewBox="0 0 320 120" aria-hidden="true">
@@ -91,20 +263,25 @@ function renderOnboard() {
     <form id="f" class="form" autocomplete="off">
       <fieldset><legend>${esc(T.site)}</legend>${seg('site', [['chesscom', 'Chess.com'], ['lichess', 'Lichess']], profile.site)}</fieldset>
       <label class="field"><span>${esc(T.username)}</span><input name="user" required dir="ltr" spellcheck="false" autocapitalize="none" placeholder="${esc(T.usernamePh)}" value="${esc(profile.username)}"></label>
+      ${notice ? `<p class="notice" role="status">${notice}</p>` : ''}
       <fieldset><legend>${esc(T.games)}</legend>${seg('count', [['30', '30'], ['50', '50'], ['100', '100'], ['300', '300']], String(profile.count))}</fieldset>
       <label class="field"><span>${esc(T.time)}</span><select name="tc">${(['all', 'bullet', 'blitz', 'rapid', 'classical', 'daily'] as const).map(v => `<option value="${v}" ${v === profile.timeClass ? 'selected' : ''}>${esc(T[v])}</option>`).join('')}</select></label>
-      ${notice ? `<p class="notice" role="status">${notice}</p>` : ''}
       <button class="primary" type="submit">${esc(T.analyze)}</button>
     </form>
     <p class="fine">${esc(T.notAffiliated)}</p>
   </main>`;
   bindCommon();
-  root.querySelector<HTMLButtonElement>('[data-act="lichess"]')?.addEventListener('click', () => void startLichessLogin());
-  (root.querySelector('#f') as HTMLFormElement).onsubmit = e => {
+  // a problem with the last try: show it where the eye is (next to the name), not below the fold
+  if (notice) $('.onboard .notice')?.scrollIntoView({ block: 'center' });
+  $('[data-act="lichess"]')?.addEventListener('click', () => void startLichessLogin());
+  ($('#f') as HTMLFormElement).onsubmit = e => {
     e.preventDefault();
     const fd = new FormData(e.target as HTMLFormElement);
-    profile = { site: fd.get('site') as Site, username: String(fd.get('user')).trim(), count: Number(fd.get('count')), timeClass: fd.get('tc') as TimeClass | 'all' };
+    // usernames have no spaces (a phone keyboard likes to add one): drop them, and a pasted profile link too
+    const user = String(fd.get('user')).trim().replace(/^.*\/(member|@)\//i, '').replace(/[\s/]+/g, '');
+    profile = { site: fd.get('site') as Site, username: user, count: Number(fd.get('count')), timeClass: fd.get('tc') as TimeClass | 'all' };
     if (!profile.username) return;
+    if (!/^[A-Za-z0-9_-]{2,30}$/.test(user)) { notice = esc(t().errUser); render(); return; }
     notice = '';
     void save(KEYS.profile, profile);
     void runAnalysis();
@@ -121,17 +298,17 @@ function renderProgress() {
   const steps = (['fetch', 'engine', 'A', 'B'] as const);
   const idx = steps.indexOf(p.step);
   root.innerHTML = `
-  ${topbar(T.appName, false)}
+  ${topbar(esc(T.appName), false)}
   <main class="progress" aria-live="polite">
     <ol class="route-steps">${steps.map((s, i) => `<li class="${i < idx ? 'done' : i === idx ? 'now' : ''}"><span></span></li>`).join('')}</ol>
     <h2>${esc(label)}</h2>
-    <p class="sub">${p.step === 'fetch' ? esc(T.fetched(p.games)) : p.total ? `${ltr(`${p.done} / ${p.total}`)}` : ''}</p>
+    <p class="sub">${p.step === 'fetch' ? esc(T.fetched(p.games)) : p.total ? esc(T.movesChecked(p.done, p.total)) : ''}</p>
     <div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}"><i style="inline-size:${p.step === 'fetch' || p.step === 'engine' ? 8 : pct}%"></i></div>
     <p class="eta">${p.eta !== null && p.step !== 'fetch' ? esc(T.eta(p.eta)) : ''}</p>
     <p class="fine">${esc(T.keepOpen)}</p>
     <button class="ghost-btn" data-act="cancel">${esc(T.cancel)}</button>
   </main>`;
-  root.querySelector<HTMLButtonElement>('[data-act="cancel"]')!.onclick = () => { abort?.abort(); };
+  on('[data-act="cancel"]', () => { abort?.abort(); });
 }
 
 const updateProgress = (patch: Partial<typeof progressState>) => {
@@ -142,36 +319,51 @@ const updateProgress = (patch: Partial<typeof progressState>) => {
 async function runAnalysis() {
   progressState = { step: 'fetch', games: 0, done: 0, total: 0, eta: null };
   go('progress');
+  // if the page is closed or reloaded now, the next start says so (the saved positions make the rerun quick)
+  void save(KEYS.running, true);
   abort = new AbortController();
   const signal = abort.signal;
   await maybeInterstitialOnAnalyze();
-  let engine: UciEngine | null = null;
+  // several engines at once (2-3 on phones with enough cores): the positions are spread over them
+  const engines: { e: UciEngine; busy: number }[] = [];
   try {
     const token = await load<string | null>(KEYS.lichessToken, null);
-    const games = await fetchGames(profile.site, profile.username, {
+    const fetched = await fetchGames(profile.site, profile.username, {
       count: profile.count, timeClass: profile.timeClass, signal,
       onProgress: p => updateProgress({ games: p.games }),
     }, { get: httpGet(), lichessToken: token ?? undefined });
-    if (!games.length) throw new FetchError('network', 'none');
+    if (!fetched.length) throw new FetchError('network', 'none');
     updateProgress({ step: 'engine' });
-    engine = new UciEngine(workerPort());
-    await engine.init();
-    const nps = await engine.calibrate();
-    const nodes = nodeBudget(nps);
+    const first = new UciEngine(workerPort());
+    engines.push({ e: first, busy: 0 });
+    await first.init();
+    const nps = await first.calibrate();
+    // the same search size every run, so saved results are reused when a run is repeated or was cut short
+    const nodes = await stableNodes(nps);
+    await Promise.all(Array.from({ length: poolSize() - 1 }, async () => {
+      try { const e = new UciEngine(workerPort()); await e.init(16); engines.push({ e, busy: 0 }); } catch { /* fewer engines */ }
+    }));
     const t0 = performance.now();
     let cache;
     try { cache = idbCache(); await cache.get('probe'); } catch { cache = memoryCache(); }
-    const verdicts = await analyseMoves(extractUserMoves(games), {
-      evaluate: (f, n, m) => engine!.analyse(f, n, m), cache, nodes, signal,
+    const verdicts = await analyseMoves(extractUserMoves(fetched), {
+      evaluate: async (f, n, m) => {
+        const slot = engines.reduce((a, b) => (b.busy < a.busy ? b : a));
+        slot.busy++;
+        try { return await slot.e.analyse(f, n, m); } finally { slot.busy--; }
+      },
+      cache, nodes, signal, parallel: engines.length,
       onProgress: (p: Progress) => updateProgress({ step: p.pass, done: p.done, total: p.total, eta: p.etaSec }),
     });
-    const rep = buildCoachReport(games, verdicts, {
+    const rep = buildCoachReport(fetched, verdicts, {
       site: profile.site, username: profile.username, engine: { nps, ...nodes, seconds: Math.round((performance.now() - t0) / 1000) },
     });
     prevBlunder = report && report.username === rep.username ? report.blunder.pctGames : prevBlunder;
     await save(KEYS.prevBlunder, prevBlunder);
     report = rep;
+    games = fetched;
     await save(KEYS.report, rep);
+    await save(KEYS.games, fetched);
     stack = ['report'];
     render();
   } catch (e) {
@@ -186,7 +378,8 @@ async function runAnalysis() {
     stack = report ? ['report', 'onboard'] : ['onboard'];
     render();
   } finally {
-    engine?.close();
+    void save(KEYS.running, false);
+    for (const x of engines) x.e.close();
     abort = null;
   }
 }
@@ -202,7 +395,7 @@ function openingTable(color: Color) {
   if (!c.overall.games) return '';
   const rows = c.openings.map(o => `
     <tr${o.smallSample ? ' class="small"' : ''}>
-      <th scope="row">${ltr(o.name)}${o.smallSample ? `<small>${esc(T.smallSample)}</small>` : ''}${bars(o)}</th>
+      <th scope="row">${nm(o.name, o.theirs)}${o.smallSample ? `<small>${esc(T.smallSample)}</small>` : ''}${bars(o)}</th>
       <td>${ltr(o.games)}</td><td>${ltr(o.winPct + '%')}</td><td>${ltr(o.drawPct + '%')}</td><td>${ltr(o.lossPct + '%')}</td>
     </tr>`).join('');
   return `<section class="block"><h3>${esc(color === 'white' ? T.asWhite : T.asBlack)} <span class="count">${ltr(c.overall.games)}</span></h3>
@@ -212,9 +405,24 @@ function openingTable(color: Color) {
 function topItemText(it: CoachReport['top3'][number]): string {
   const T = t();
   if (it.kind === 'repeat') return T.topRepeat(it.params);
-  if (it.kind === 'line') return T.topLine(it.opening, it.params);
+  if (it.kind === 'line') return T.topLine(openingName(it.opening), it.params);
   if (it.kind === 'fact') return T.topFact(it.params);
   return T.topSingle(it.params);
+}
+
+const resultLetter = (g: GameRecord) => t().resLetter[g.outcome];
+
+function gameRow(g: GameRecord): string {
+  const T = t(), st = report?.gameStats[g.id];
+  const date = new Date(g.endTime).toLocaleDateString(getLang() === 'ar' ? 'ar-EG-u-nu-latn' : 'en-GB', { day: 'numeric', month: 'short' });
+  return `<li><button class="game-row" data-game="${esc(g.id)}">
+    <span class="res res-${g.outcome}" aria-label="${esc(T[g.outcome])}">${resultLetter(g)}</span>
+    <span class="gr-main"><b>${esc(T.vs(g.opponent))}${g.opponentRating ? ` ${ltr(`(${g.opponentRating})`)}` : ''}</b>
+      <small>${[openingName(st?.opening || classify(g.moves)?.family || ''), g.userColor === 'white' ? T.white : T.black, date].filter(Boolean).map(x => `<bdi>${esc(x)}</bdi>`).join(' · ')}</small>
+      ${st && st.mistakes + st.blunders ? `<small class="warn-text">${esc(T.openingErrors(st.mistakes, st.blunders))}</small>` : ''}
+      <small class="gr-status"></small></span>
+    <span class="gr-go" aria-hidden="true"><svg viewBox="0 0 24 24" class="flip"><path d="M9 5l7 7-7 7"/></svg></span>
+  </button></li>`;
 }
 
 function renderReport() {
@@ -223,8 +431,26 @@ function renderReport() {
   const hero = r.hero ? r.drills[r.hero.drillId] : null;
   const delta = prevBlunder !== null ? Math.round((r.blunder.pctGames - prevBlunder) * 10) / 10 : null;
   const todays = todaysDrills(r, queue);
+  const leak = r.openingLeaks[0];
+  const tactics = `
+    ${hero && r.hero ? `
+    <section class="hero ${leak ? 'secondary' : ''}">
+      <h2>${esc(leak ? T.tacticTitle : T.heroTitle)}</h2>
+      <p class="opening-name">${nm(hero.opening)}</p>
+      <div class="hero-board" id="hero-board"></div>
+      <p class="hero-line">${esc(T.heroBody(r.hero.count, r.hero.lost, r.hero.san, r.hero.moveNumber))}</p>
+      <p class="better">${esc(T.better(hero.bestSan))}</p>
+      <ul class="why">${[...hero.facts.map(f => factText(lang, f)), lineText(lang, hero.lineSan.slice(0, 6))].map(x => `<li>${esc(x)}</li>`).join('')}</ul>
+      <button class="primary" data-drill="${esc(hero.id)}">${esc(T.trainIt)}</button>
+      <div class="chips">${chip(T.whyNotMine(hero.played), 'why', `data-why="${esc(hero.id)}"`, 'warn')}${chip(T.tryMove, 'try', `data-try="${esc(hero.id)}"`)}</div>
+    </section>` : `<p class="notice">${esc(T.noLeaks)}</p>`}
+    ${r.top3.length ? `
+    <section class="block top3">
+      <h3>${esc(leak ? T.otherMistakes : T.top3)}</h3>
+      <ol>${r.top3.map(it => `<li><p>${esc(topItemText(it))}</p>${it.drillId ? `<div class="chips">${chip(T.trainIt, 'train', `data-drill="${esc(it.drillId)}"`)}</div>` : ''}</li>`).join('')}</ol>
+    </section>` : ''}`;
   root.innerHTML = `
-  ${topbar(T.appName, false, gear())}
+  ${topbar(esc(T.appName), false, gear())}
   <main class="report">
     <section class="who">
       <p class="player">${ltr(r.username)} <span>${ltr(r.site === 'chesscom' ? 'Chess.com' : 'Lichess')}</span></p>
@@ -232,24 +458,43 @@ function renderReport() {
       <div class="row-btns"><button class="ghost-btn" data-act="rerun">${esc(T.reanalyze)}</button><button class="ghost-btn" data-act="change">${esc(T.changeUser)}</button></div>
     </section>
     ${r.gameCount < 5 ? `<p class="notice">${esc(T.smallReport)}</p>` : ''}
-    ${hero && r.hero ? `
+    ${leak ? `
     <section class="hero">
-      <h2>${esc(T.heroTitle)}</h2>
-      <div class="hero-board" id="hero-board"></div>
-      <p class="hero-line">${esc(T.heroBody(r.hero.count, r.hero.lost, r.hero.san, r.hero.moveNumber))}</p>
-      <p class="better">${esc(T.better(hero.bestSan))}</p>
-      <ul class="why">${[...hero.facts.map(f => factText(lang, f)), lineText(lang, hero.lineSan.slice(0, 6))].map(x => `<li>${esc(x)}</li>`).join('')}</ul>
-      <button class="primary" data-drill="${esc(hero.id)}">${esc(T.trainIt)}</button>
-    </section>` : `<p class="notice">${esc(T.noLeaks)}</p>`}
-    ${r.top3.length ? `
-    <section class="block top3">
-      <h3>${esc(T.top3)}</h3>
-      <ol>${r.top3.map(it => `<li><p>${esc(topItemText(it))}</p>${it.drillId ? `<button class="link-btn" data-drill="${esc(it.drillId)}">${esc(T.trainIt)}</button>` : ''}</li>`).join('')}</ol>
-    </section>` : ''}
+      <h2>${esc(T.leakTitle)}</h2>
+      <p class="hero-line">${esc(T.leakIntro(openingName(leak.family), leak.color === 'white', leak.familyGames, leak.familyScore))}</p>
+      <div class="hero-board" id="leak-board"></div>
+      <p class="arrow-key small"><span class="k-played"></span>${esc(T.keyPlayed)}<span class="k-best"></span>${esc(T.keyBest)}</p>
+      <p class="hero-line">${esc(T.leakBody(leak.moveNumber, leak.played, leak.count, leak.lost, leak.inBook))}</p>
+      <p class="better">${esc(T.leakBook(leak.bookMove, leak.inBook))}</p>
+      ${leak.slip ? `<p class="sub">${esc(T.leakSlip(leak.slip.moveNumber, leak.slip.played, leak.slip.best))}</p>` : ''}
+      <p class="sub">${esc(T.leakLine)} ${ltr(formatLine(leak.practice))}</p>
+      <button class="primary" data-leak="0">${esc(T.practiseOpening)}</button>
+      <div class="chips">${chip(T.whyNotMine(leak.played), 'why', `data-why="${esc(leak.drillId)}"`, 'warn')}${chip(T.trainPosition, 'train', `data-drill="${esc(leak.drillId)}"`)}</div>
+    </section>
+    ${r.openingLeaks.length > 1 ? `<section class="block weak">
+      <h3>${esc(T.moreLeaks)}</h3>
+      <ul>${r.openingLeaks.slice(1, 4).map((l, i) => `<li><p class="wl">${esc(T.leakShort(openingName(l.family), l.moveNumber, l.played, l.bookMove, l.count, l.inBook))}</p>
+        <div class="chips">${chip(T.practiseOpening, 'train', `data-leak="${i + 1}"`)}${chip(T.whyNotMine(l.played), 'why', `data-why="${esc(l.drillId)}"`, 'warn')}</div></li>`).join('')}</ul>
+    </section>` : ''}` : ''}
+    ${leak ? '' : tactics}
+    ${openingTable('white')}
+    ${openingTable('black')}
+    <section class="block punish-block" id="punish-mine" hidden></section>
     <section class="block drills-today">
       <h3>${esc(T.drillsToday)} <span class="count">${ltr(todays.length)}</span></h3>
       ${todays.length ? `<button class="primary" data-act="drills">${esc(T.startDrills)}</button>` : `<p class="sub">${esc(T.noDrills)}</p>`}
     </section>
+    ${r.mainOpenings.length ? `
+    <section class="block lines-block">
+      <h3>${esc(T.linesTitle)}</h3>
+      <p class="sub">${esc(T.linesSub)}</p>
+      <ul class="cards">${r.mainOpenings.map((o, i) => `<li class="card">
+        <div><b>${nm(o.family, o.theirs)}</b><small>${esc(o.color === 'white' ? T.asWhite : T.asBlack)} · ${esc(T.openingCard(o.games, o.scorePct))}</small></div>
+        ${chip(T.topLinesBtn, 'lines', `data-lines="${i}"`)}</li>`).join('')}</ul>
+    </section>` : ''}
+    <details class="more-details" ${leak || hero ? "" : "open"}>
+    <summary><span class="md-text">${esc(T.moreDetails)}<small>${esc(T.moreDetailsSub)}</small></span></summary>
+    ${leak ? tactics : ''}
     <section class="block blunder">
       <h3>${esc(T.blunderTitle)}</h3>
       <p class="big">${ltr(r.blunder.pctGames + '%')}</p>
@@ -259,117 +504,1149 @@ function renderReport() {
     ${r.weakLines.length ? `
     <section class="block weak">
       <h3>${esc(T.weakLines)}</h3>
-      <ul>${r.weakLines.map(w => `<li><p class="wl">${esc(T.weakLine(w))}</p>${w.deviation ? `<p class="dev">${esc(T.deviation(w.deviation.moveNumber, w.deviation.san, w.deviation.bestSan, w.deviation.count))}</p><button class="link-btn" data-drill="${esc(w.deviation.drillId)}">${esc(T.trainIt)}</button>` : ''}</li>`).join('')}</ul>
+      <ul>${r.weakLines.map(w => `<li><p class="wl">${esc(T.weakLine({ ...w, name: openingName(w.name) }))}</p>${w.deviation ? `<p class="dev">${esc(T.deviation(w.deviation.moveNumber, w.deviation.san, w.deviation.bestSan, w.deviation.count))}</p><div class="chips">${chip(T.trainIt, 'train', `data-drill="${esc(w.deviation.drillId)}"`)}</div>` : ''}</li>`).join('')}</ul>
     </section>` : ''}
-    ${openingTable('white')}
-    ${openingTable('black')}
+    ${r.later.length ? `
+    <section class="block later">
+      <h3>${esc(T.laterTitle)}</h3>
+      <p class="sub">${esc(T.laterSub)}</p>
+      <ul>${r.later.map(l => `<li><p><b>${nm(l.opening)}</b><br>${esc(T.laterItem(l.moveNumber, l.san, l.bestSan))}</p><div class="chips">${chip(T.trainIt, 'train', `data-drill="${esc(l.drillId)}"`)}${chip(T.whyNotMine(l.san), 'why', `data-why="${esc(l.drillId)}"`, 'warn')}</div></li>`).join('')}</ul>
+    </section>` : ''}
+    </details>
     <p class="fine">${esc(T.notAffiliated)}</p>
   </main>`;
   bindCommon();
+  if (leak) {
+    const d = r.drills[leak.drillId];
+    const b = new Board($('#leak-board')!, { orientation: leak.color, label: T.leakTitle });
+    b.setFen(d.fen);
+    const bookUci = (() => { try { return new Chess(d.fen).move(leak.bookMove).lan; } catch { return ''; } })();
+    const arrows: Arrow[] = [{ from: d.playedUci.slice(0, 2), to: d.playedUci.slice(2, 4), color: 'played' }];
+    if (bookUci) arrows.push({ from: bookUci.slice(0, 2), to: bookUci.slice(2, 4), color: 'best' });
+    b.setArrows(arrows);
+    boards.push(b);
+  }
+  root.querySelectorAll<HTMLElement>('[data-leak]').forEach(b => (b.onclick = () => {
+    const l = r.openingLeaks[Number(b.dataset.leak)];
+    // watch the clean line first (with what you played in your game), then play it all from move 1
+    lineSel = { lines: [l.practice], tasks: [{ line: 0, mode: 'watch', start: 0, kind: 'watch' }, { line: 0, mode: 'practice', start: 0, kind: 'full' }], idx: 0, name: l.family, color: l.color, notes: l.yours };
+    go('line');
+  }));
   if (hero) {
-    const b = new Board(root.querySelector('#hero-board')!, { orientation: hero.color, label: T.heroTitle });
+    const b = new Board($('#hero-board')!, { orientation: hero.color, label: T.heroTitle });
     b.setFen(hero.fen);
     const arrows: Arrow[] = [{ from: hero.playedUci.slice(0, 2), to: hero.playedUci.slice(2, 4), color: 'played' }];
     if (hero.line[0]) arrows.push({ from: hero.line[0].slice(0, 2), to: hero.line[0].slice(2, 4), color: 'best' });
     b.setArrows(arrows);
     boards.push(b);
   }
+  fillPunishMine($('#punish-mine')!);
   root.querySelectorAll<HTMLElement>('[data-drill]').forEach(b => (b.onclick = () => openDrills([b.dataset.drill!])));
-  root.querySelector<HTMLElement>('[data-act="drills"]')?.addEventListener('click', () => openDrills(todays));
-  root.querySelector<HTMLElement>('[data-act="rerun"]')!.onclick = () => void runAnalysis();
-  root.querySelector<HTMLElement>('[data-act="change"]')!.onclick = () => go('onboard');
+  root.querySelectorAll<HTMLElement>('[data-why]').forEach(b => (b.onclick = () => { const d = r.drills[b.dataset.why!]; openExplore(d.fen, d.color, d.playedUci); }));
+  root.querySelectorAll<HTMLElement>('[data-try]').forEach(b => (b.onclick = () => { const d = r.drills[b.dataset.try!]; openExplore(d.fen, d.color); }));
+  root.querySelectorAll<HTMLElement>('[data-lines]').forEach(b => (b.onclick = () => openLines(r.mainOpenings[Number(b.dataset.lines)])));
+  root.querySelectorAll<HTMLElement>('[data-game]').forEach(b => (b.onclick = () => void openReview(b.dataset.game!)));
+  $('[data-act="drills"]')?.addEventListener('click', () => openDrills(todays));
+  on('[data-act="games"]', () => go('games'));
+  on('[data-act="rerun"]', () => void runAnalysis());
+  on('[data-act="change"]', () => go('onboard'));
 }
 
 // ---------- drills ----------
 let drillList: string[] = [];
 let drillIdx = 0;
 let drillState: DrillState | null = null;
-let drillMsg = '';
 
 function openDrills(ids: string[]) {
   drillList = ids; drillIdx = 0;
   drillState = startDrill(report!.drills[ids[0]]);
-  drillMsg = '';
   go('drill');
 }
 
 function renderDrill() {
-  const T = t();
+  const T = t(), lang = getLang() as Lang;
+  if (drillState!.status !== 'playing') drillState = startDrill(drillState!.drill); // coming back: start fresh
   const s = drillState!, d: Drill = s.drill;
-  const finished = s.status !== 'playing';
+  let hintLevel = 0;
+  let recorded = false;
+  let checking = false;
+  let lastVerdict = '';
   root.innerHTML = `
-  ${topbar(`${drillIdx + 1} / ${drillList.length}`, true)}
+  ${topbar(ltr(`${drillIdx + 1} / ${drillList.length}`), true)}
   <main class="drill">
-    <p class="opening-name">${ltr(d.opening)}</p>
+    <p class="opening-name">${nm(d.opening)}</p>
     <div id="drill-board" class="drill-board"></div>
-    <div class="drill-msg" aria-live="polite">
-      <p class="prompt">${esc(finished ? (s.status === 'solved' ? T.drillSolved : T.drillFailed) : s.step === 0 ? T.drillFind : T.drillContinue)}</p>
-      <p class="sub">${drillMsg || esc(T.drillYouPlayed(d.played))}</p>
-    </div>
+    <div class="drill-msg" aria-live="polite"></div>
   </main>
-  <nav class="thumbbar">
-    <button class="ghost-btn" data-act="hint" ${finished ? 'disabled' : ''}>${esc(T.hint)}</button>
-    <button class="primary" data-act="next" ${finished ? '' : 'disabled'}>${esc(drillIdx + 1 < drillList.length ? T.next : T.done)}</button>
-  </nav>`;
+  <nav class="thumbbar"></nav>`;
   bindCommon();
-  const board = new Board(root.querySelector('#drill-board')!, {
-    orientation: d.color, interactive: !finished, label: T.drillFind,
-    onMove: uci => {
-      const res = checkMove(s, uci);
-      if (res.ok) {
-        board.play(uci);
-        board.setArrows([]);
-        drillMsg = '';
-        if (res.reply && !res.finished) { board.locked = true; setTimeout(() => { board.play(res.reply!); board.locked = false; refreshMsg(); }, 380); }
-        if (res.finished) finish(true);
-        else refreshMsg();
-      } else if (res.finished) {
-        const ans = res.answer!;
-        board.setArrows([{ from: ans.slice(0, 2), to: ans.slice(2, 4), color: 'best' }]);
-        drillMsg = esc(T.drillAnswer(ans));
-        finish(false);
-      } else {
-        drillMsg = esc(T.drillWrong);
-        if (res.hint) board.setArrows([{ from: res.hint, to: res.hint, color: 'hint' }]);
-        refreshMsg();
-        navigator.vibrate?.(30);
-      }
-    },
-  });
+  const my = epoch;
+  const board = new Board($('#drill-board')!, { orientation: d.color, interactive: true, label: T.drillFind, onMove: uci => void onMove(uci) });
   boards.push(board);
-  // replay the line so far
   board.setFen(d.fen);
   for (let i = 0; i < s.step * 2; i++) board.play(d.line[i]);
-  if (s.step === 0 && !finished) board.setArrows([{ from: d.playedUci.slice(0, 2), to: d.playedUci.slice(2, 4), color: 'played' }]);
+  if (s.step === 0) board.setArrows([{ from: d.playedUci.slice(0, 2), to: d.playedUci.slice(2, 4), color: 'played' }]);
+  const msg = $('.drill-msg')!, bar = $('.thumbbar')!;
+  const nextLabel = drillIdx + 1 < drillList.length ? T.next : T.done;
+  const expected = () => d.line[s.step * 2];
 
-  function refreshMsg() {
-    const box = root.querySelector('.drill-msg');
-    if (!box) return;
-    box.querySelector('.prompt')!.textContent = s.status !== 'playing' ? (s.status === 'solved' ? T.drillSolved : T.drillFailed) : s.step === 0 ? T.drillFind : T.drillContinue;
-    box.querySelector('.sub')!.innerHTML = drillMsg;
+  function showPlaying(extra = '') {
+    msg.innerHTML = `
+      <p class="prompt">${esc(s.step === 0 ? T.drillFind : T.drillContinue)}</p>
+      ${s.step === 0 ? `<p class="sub">${esc(T.drillYouPlayed(d.played))}</p>` : ''}
+      ${lastVerdict}${extra}`;
+    bar.innerHTML = `
+      <button class="ghost-btn" data-act="hint" ${hintLevel >= 2 ? 'disabled' : ''}>${esc(hintLevel === 0 ? T.hint1 : T.hint2)}</button>
+      <button class="ghost-btn" data-act="skip">${esc(T.skip)}</button>`;
+    on('[data-act="hint"]', () => { hint(hintLevel + 1); showPlaying(`<p class="hint-msg">${esc(hintLevel >= 2 ? T.hint2Done : T.hint1Done)}</p>`); });
+    on('[data-act="skip"]', () => { finish(false); next(); });
   }
+
+  function hint(level: number) {
+    const exp = expected();
+    if (!exp) return;
+    hintLevel = Math.max(hintLevel, Math.min(2, level));
+    board.setMarks([[exp.slice(0, 2), 'hint']]);
+    board.setArrows(hintLevel >= 2 ? [{ from: exp.slice(0, 2), to: exp.slice(2, 4), color: 'best' }] : []);
+  }
+
+  function showDone(extraLine = '', verdict = '') {
+    const facts = d.facts.filter(f => f.id !== 'F9').map(f => `<li>${esc(factText(lang, f))}</li>`).join('');
+    const clean = s.misses === 0 && hintLevel < 2;
+    msg.innerHTML = `${verdict}<div class="result ${clean ? 'ok' : 'soso'}"><p class="prompt">${esc(clean ? T.drillSolved : T.drillSolvedHelp(s.misses))}</p>
+      ${extraLine ? `<p>${esc(extraLine)}</p>` : ''}
+      ${facts ? `<ul class="why">${facts}</ul>` : ''}
+      ${clean ? '' : `<p class="sub">${esc(T.drillFailed)}</p>`}</div>
+      <div class="chips">${chip(T.retry, 'retry', 'data-act="retry"')}${chip(T.whyNotMine(d.played), 'why', 'data-act="why"', 'warn')}${chip(T.tryMove, 'try', 'data-act="try"')}</div>`;
+    bar.innerHTML = `<button class="primary" data-act="next">${esc(nextLabel)}</button>`;
+    on('[data-act="next"]', next);
+    on('[data-act="retry"]', () => { drillState = startDrill(d); render(); });
+    on('[data-act="why"]', () => openExplore(d.fen, d.color, d.playedUci));
+    on('[data-act="try"]', () => openExplore(d.fen, d.color));
+  }
+
   function finish(ok: boolean) {
-    queue = recordResult(queue, d.id, ok && s.misses === 0);
+    if (recorded) return;
+    recorded = true;
+    queue = recordResult(queue, d.id, ok && s.misses === 0 && hintLevel < 2);
     void save(KEYS.queue, queue);
-    board.locked = true;
-    refreshMsg();
-    root.querySelector<HTMLButtonElement>('[data-act="next"]')!.disabled = false;
-    root.querySelector<HTMLButtonElement>('[data-act="hint"]')!.disabled = true;
   }
-  root.querySelector<HTMLElement>('[data-act="hint"]')!.onclick = () => {
-    const exp = d.line[s.step * 2];
-    if (exp) board.setArrows([{ from: exp.slice(0, 2), to: exp.slice(0, 2), color: 'hint' }]);
-    drillMsg = esc(explain(getLang(), s.step === 0 ? d.facts.filter(f => f.id !== 'F9') : [], d.bestSan, []).join(' '));
-    if (s.step !== 0 || !d.facts.length) drillMsg = '';
-    refreshMsg();
-  };
-  root.querySelector<HTMLElement>('[data-act="next"]')!.onclick = () => {
-    if (drillIdx + 1 >= drillList.length) { back(); return; }
+
+  function next() {
+    if (drillIdx + 1 >= drillList.length) { uiBack(); return; }
     drillIdx++;
     drillState = startDrill(report!.drills[drillList[drillIdx]]);
-    drillMsg = '';
     render();
+  }
+
+  async function onMove(uci: string) {
+    if (checking || s.status !== 'playing') return;
+    let judged: ReviewedMove | null = null;
+    const san = uciToSan(board.fen, uci) ?? uci;
+    const exp = expected();
+    if (exp && uci !== exp && !(s.step === 0 && d.accepted.includes(uci))) {
+      // not the engine's line: ask the engine whether it is just as good before calling it wrong
+      checking = true;
+      board.locked = true;
+      msg.insertAdjacentHTML('beforeend', `<p class="thinking">${esc(T.thinking)}</p>`);
+      const fenBefore = board.fen;
+      try { judged = await judgeAt(fenBefore, uci); } catch { judged = null; /* no engine: judge by the line only */ }
+      if (my !== epoch) return;
+      checking = false;
+      board.locked = false;
+      msg.querySelector('.thinking')?.remove();
+      if (judged && GOODISH.includes(judged.cls)) {
+        board.play(uci);
+        board.clearDecor();
+        board.setMarks([[uci.slice(2, 4), 'good']]);
+        board.setBadge({ sq: uci.slice(2, 4), cls: judged.cls, label: CLASS_SYMBOL[judged.cls] });
+        board.setInteractive(false);
+        s.status = 'solved';
+        finish(true);
+        showDone(T.alsoGood(san, uciToSan(fenBefore, exp) ?? ''), verdictHtml(judged.cls, san, judged));
+        return;
+      }
+    }
+    const fenNow = board.fen;
+    const res = checkMove(s, uci);
+    if (res.ok) {
+      const cls = lineCls(fenNow, san);
+      board.play(uci);
+      board.clearDecor();
+      board.setMarks([[uci.slice(2, 4), 'good']]);
+      board.setBadge({ sq: uci.slice(2, 4), cls, label: CLASS_SYMBOL[cls] });
+      hintLevel = 0;
+      if (res.finished) {
+        if (res.reply) board.play(res.reply);
+        board.setInteractive(false);
+        finish(true);
+        showDone('', verdictHtml(cls, san));
+        return;
+      }
+      lastVerdict = verdictHtml(cls, san);
+      if (res.reply) {
+        board.locked = true;
+        setTimeout(() => { if (my !== epoch) return; board.play(res.reply!); board.locked = false; }, 420);
+      }
+      showPlaying();
+      return;
+    }
+    lastVerdict = '';
+    navigator.vibrate?.(30);
+    // wrong: never a dead end. 2nd miss shows the piece, 3rd shows the move (it still has to be played)
+    if (s.misses >= 2) hint(s.misses >= 3 ? 2 : 1);
+    board.setMarks([...(hintLevel ? [[exp!.slice(0, 2), 'hint'] as [string, 'hint']] : []), [uci.slice(2, 4), 'bad']]);
+    const answer = res.answer ? `<p class="hint-msg">${esc(T.playTheAnswer(uciToSan(board.fen, res.answer) ?? res.answer))}</p>` : '';
+    if (judged) board.setBadge({ sq: uci.slice(2, 4), cls: judged.cls, label: CLASS_SYMBOL[judged.cls] });
+    showPlaying(`${judged ? verdictHtml(judged.cls, san, judged) : ''}<p class="wrong">${esc(T.wrongTry(san))} ${esc(T.tryAgain)}</p>${answer}`);
+  }
+
+  showPlaying();
+}
+
+// ---------- analyse a game (its own tab: anyone can open a game, with or without the openings report) ----------
+let tabGames: { site: Site; username: string; list: GameRecord[] } | null = null;
+let gamesForm = false;
+let gamesNotice = '';
+const allGames = () => [...(tabGames?.list ?? []), ...games.filter(g => !tabGames?.list.some(x => x.id === g.id))];
+
+function renderGames() {
+  const T = t();
+  const list = tabGames?.list ?? games;
+  const who = tabGames ? { site: tabGames.site, username: tabGames.username } : report ? { site: report.site, username: report.username } : null;
+  const showForm = gamesForm || !list.length;
+  const sorted = [...list].sort((a, b) => b.endTime - a.endTime);
+  const seg = (name: string, opts: [string, string][], val: string) =>
+    `<div class="seg" role="radiogroup">${opts.map(([v, l]) => `<label><input type="radio" name="${name}" value="${v}" ${v === val ? 'checked' : ''}><span>${esc(l)}</span></label>`).join('')}</div>`;
+  root.innerHTML = `
+  ${topbar(esc(T.gamesTabTitle), stack.length > 1, gear())}
+  <main class="games">
+    <p class="sub">${esc(T.gamesTabIntro)}</p>
+    ${showForm ? `
+    <form id="gf" class="form" autocomplete="off">
+      <fieldset><legend>${esc(T.site)}</legend>${seg('site', [['chesscom', 'Chess.com'], ['lichess', 'Lichess']], who?.site ?? profile.site)}</fieldset>
+      <label class="field"><span>${esc(T.username)}</span><input name="user" required dir="ltr" spellcheck="false" autocapitalize="none" placeholder="${esc(T.usernamePh)}" value="${esc(gamesForm ? '' : who?.username ?? profile.username)}"></label>
+      ${gamesNotice ? `<p class="notice" role="status">${gamesNotice}</p>` : ''}
+      <button class="primary" type="submit">${esc(T.showGames)}</button>
+    </form>` : `
+    <section class="who">
+      <p class="player">${ltr(who?.username ?? '')} <span>${ltr(who?.site === 'lichess' ? 'Lichess' : 'Chess.com')}</span></p>
+      <div class="row-btns"><button class="ghost-btn" data-act="latest">${esc(T.loadLatest)}</button><button class="ghost-btn" data-act="another">${esc(T.anotherPlayer)}</button></div>
+      ${gamesNotice ? `<p class="notice" role="status">${gamesNotice}</p>` : ''}
+    </section>
+    <ul class="game-list">${sorted.map(gameRow).join('')}</ul>`}
+    <p class="fine">${esc(T.freeFirst)}</p>
+  </main>`;
+  bindCommon();
+  const my = epoch;
+  const load = async (site: Site, username: string) => {
+    gamesNotice = '';
+    const main = $('main.games')!;
+    main.querySelectorAll('form button, .row-btns button').forEach(b => ((b as HTMLButtonElement).disabled = true));
+    main.insertAdjacentHTML('beforeend', `<p class="thinking">${esc(T.loadingGames)}</p>`);
+    try {
+      const token = await load_token();
+      const list = await fetchGames(site, username, { count: 30, timeClass: 'all' }, { get: httpGet(), lichessToken: token ?? undefined });
+      if (!list.length) throw new FetchError('network', 'none');
+      tabGames = { site, username, list };
+      gamesForm = false;
+      void save(KEYS.tabGames, tabGames);
+    } catch (e) {
+      gamesNotice = e instanceof FetchError
+        ? (e.code === 'user-not-found' ? esc(T.errUser) : e.code === 'needs-lichess-login' ? esc(T.lichessWhy) : e.code === 'rate-limited' ? esc(T.errRate) : e.message === 'none' ? esc(T.errNone) : esc(T.errNet))
+        : esc(T.errNet);
+    }
+    if (my === epoch) render();
   };
+  const f = $('#gf') as HTMLFormElement | null;
+  if (f) f.onsubmit = e => {
+    e.preventDefault();
+    const fd = new FormData(f);
+    const username = String(fd.get('user')).trim();
+    if (username) void load(fd.get('site') as Site, username);
+  };
+  on('[data-act="latest"]', () => { if (who) void load(who.site, who.username); });
+  on('[data-act="another"]', () => { gamesForm = true; gamesNotice = ''; render(); });
+  root.querySelectorAll<HTMLElement>('[data-game]').forEach(b => { b.onclick = () => void openReview(b.dataset.game!); paintJob(b.dataset.game!); });
+}
+const load_token = () => load<string | null>(KEYS.lichessToken, null);
+
+/** A game analysis: free the first time, then one rewarded ad per game that was never analysed. */
+async function openReview(id: string) {
+  const T = t();
+  const start = () => { reviewId = id; reviewPly = 0; go('review'); };
+  if (reviews.has(id) || jobs.has(id)) { start(); return; }
+  if (await freeReviewLeft()) { await useFreeReview(); start(); return; }
+  const my = epoch;
+  document.querySelector('.ad-gate')?.remove();
+  document.body.insertAdjacentHTML('beforeend', `<div class="ad-gate" role="dialog" aria-modal="true" aria-labelledby="ag-t"><div class="ag-box">
+    <h2 id="ag-t">${esc(T.adGateTitle)}</h2><p>${esc(T.adGateBody)}</p><p class="notice" hidden></p>
+    <div class="ag-btns"><button class="ghost-btn" data-ag="no">${esc(T.notNow)}</button><button class="primary" data-ag="yes">${esc(T.watchAd)}</button></div></div></div>`);
+  const gate = document.querySelector<HTMLElement>('.ad-gate')!;
+  const close = () => gate.remove();
+  gate.querySelector<HTMLElement>('[data-ag="no"]')!.onclick = close;
+  gate.querySelector<HTMLElement>('[data-ag="yes"]')!.onclick = async () => {
+    const r = await showRewarded(fakeAd);
+    if (my !== epoch) { close(); return; }
+    if (r === 'closed') { const n = gate.querySelector<HTMLElement>('.notice')!; n.hidden = false; n.textContent = T.adClosed; return; }
+    close();
+    start();
+  };
+}
+
+/** Dev server only: a stand-in for the rewarded ad, so the flow can be tried in a browser. */
+function fakeAd(): Promise<boolean> {
+  const T = t();
+  return new Promise(resolve => {
+    document.body.insertAdjacentHTML('beforeend', `<div class="fake-ad"><p>${esc(T.fakeAd)}</p><p class="big" id="fa-n">3</p><button class="ghost-btn" id="fa-x">${esc(T.fakeAdSkip)}</button></div>`);
+    const el = document.querySelector<HTMLElement>('.fake-ad')!;
+    let n = 3;
+    const timer = setInterval(() => { n--; el.querySelector('#fa-n')!.textContent = String(n); if (n <= 0) { clearInterval(timer); el.remove(); resolve(true); } }, 1000);
+    el.querySelector<HTMLElement>('#fa-x')!.onclick = () => { clearInterval(timer); el.remove(); resolve(false); };
+  });
+}
+
+// ---------- game review ----------
+const reviews = new Map<string, GameReview>();
+
+// ---- game analysis jobs: one per game, shared by every screen, with progress shown wherever the game is ----
+interface ReviewJob { done: number; total: number; started: number; p: Promise<GameReview> }
+const jobs = new Map<string, ReviewJob>();
+
+function startReviewJob(g: GameRecord): ReviewJob {
+  const old = jobs.get(g.id);
+  if (old) return old;
+  const job: ReviewJob = { done: 0, total: 0, started: Date.now(), p: Promise.resolve(null as never) };
+  job.p = (async () => {
+    const nodes = await liveNodes();
+    await warmPool();
+    const res = await reviewGame(g, (f, n, m) => liveEvalNodes(f, n, m), nodes.passA, {
+      parallel: await livePoolCount(),
+      onProgress: (d, tot) => { job.done = d; job.total = tot; paintJob(g.id); },
+    });
+    reviews.set(g.id, res);
+    saveReviews();
+    return res;
+  })();
+  job.p.then(() => { jobs.delete(g.id); savePending(); paintJob(g.id); readyToast(g); }, () => { jobs.delete(g.id); savePending(); paintJob(g.id); });
+  jobs.set(g.id, job);
+  savePending();
+  return job;
+}
+
+/** Games still being analysed, kept on the phone: if the browser closes the page, they go on at the next start. */
+function savePending() { void save(KEYS.pendingReviews, [...jobs.keys()]); }
+
+/** Shows a job's progress on whatever is on screen: the analysis screen, or the game's row in a list. */
+function paintJob(id: string) {
+  const T = t(), job = jobs.get(id);
+  const pct = job && job.total ? Math.round((job.done / job.total) * 100) : 0;
+  if (stack[stack.length - 1] === 'review' && reviewId === id && job) {
+    const p = $('#rv-p'), bar = $('#rv-bar'), h = $('main.progress h2');
+    if (h && job.done > 0) h.textContent = T.reviewing;
+    if (p) {
+      // time left from the speed so far
+      const secs = job.done > 3 ? Math.round(((Date.now() - job.started) / job.done) * (job.total - job.done) / 1000) : null;
+      p.innerHTML = `${ltr(`${job.done} / ${job.total || '…'}`)}${secs !== null ? ` · ${esc(T.secondsLeft(secs))}` : ''}`;
+    }
+    if (bar) bar.style.inlineSize = `${Math.max(4, pct)}%`;
+  }
+  const row = document.querySelector<HTMLElement>(`.game-row[data-game="${CSS.escape(id)}"] .gr-status`);
+  if (row) row.innerHTML = job ? `<span class="busy">${esc(T.analysingPct(pct))}</span>` : reviews.has(id) ? `<span class="ready">${esc(T.analysed)}</span>` : '';
+}
+
+/** "Analysis ready" with a button to open it, when the player is somewhere else. */
+function readyToast(g: GameRecord) {
+  if (stack[stack.length - 1] === 'review' && reviewId === g.id) return;
+  const T = t();
+  document.querySelector('.toast')?.remove();
+  document.body.insertAdjacentHTML('beforeend', `<div class="toast" role="status"><span>${esc(T.analysisReady(g.opponent))}</span><button class="ghost-btn" data-toast="open">${esc(T.open)}</button><button class="icon-btn" data-toast="x" aria-label="${esc(T.close)}">×</button></div>`);
+  const el = document.querySelector<HTMLElement>('.toast')!;
+  const timer = setTimeout(() => el.remove(), 12000);
+  el.querySelector<HTMLElement>('[data-toast="open"]')!.onclick = () => { clearTimeout(timer); el.remove(); void openReview(g.id); };
+  el.querySelector<HTMLElement>('[data-toast="x"]')!.onclick = () => { clearTimeout(timer); el.remove(); };
+}
+const MAX_SAVED_REVIEWS = 20;
+/** Analysed games stay analysed (no new ad, no new wait), the newest 20 of them. */
+function saveReviews() {
+  const keep = [...reviews.entries()].slice(-MAX_SAVED_REVIEWS);
+  void save(KEYS.reviews, Object.fromEntries(keep));
+}
+let reviewId = '';
+let reviewPly = 0;
+
+
+/**
+ * Eval bar: White's share of the bar, and the number. The number sits at the end of the side that is ahead,
+ * in that side's contrasting colour, so it is always readable (dark on white, light on dark).
+ */
+function setEvalBar(whitePct: number, label: string) {
+  const bar = $('.evalbar');
+  if (!bar) return;
+  bar.querySelector<HTMLElement>('i')!.style.blockSize = `${whitePct}%`;
+  const span = bar.querySelector<HTMLElement>('span')!;
+  span.textContent = label;
+  const whiteAhead = whitePct >= 50;
+  const flipped = bar.classList.contains('flipped'); // White's end is at the top
+  span.classList.toggle('on-white', whiteAhead);
+  span.classList.toggle('at-top', whiteAhead === flipped);
+}
+
+function evalLabel(cp: number, mate?: number, over?: string): string {
+  if (over) return over;
+  if (mate !== undefined) return `M${Math.abs(mate)}`;
+  const v = cp / 100;
+  return `${v > 0 ? '+' : ''}${v.toFixed(1)}`;
+}
+
+function renderReview() {
+  const T = t();
+  const g = allGames().find(x => x.id === reviewId);
+  if (!g) { uiBack(); return; }
+  const title = `${esc(T.vs(g.opponent))}`;
+  const rv = reviews.get(g.id);
+  if (!rv) {
+    root.innerHTML = `${topbar(title, true)}
+    <main class="progress" aria-live="polite"><h2>${esc(T.needEngine)}</h2><p class="sub" id="rv-p"></p>
+    <div class="bar"><i id="rv-bar" style="inline-size:4%"></i></div></main>`;
+    bindCommon();
+    // the analysis runs as a job of its own: leaving this screen does not stop it, coming back shows where it is
+    const my = epoch;
+    const job = startReviewJob(g);
+    $('main.progress')!.insertAdjacentHTML('beforeend', `<p class="fine">${esc(T.reviewBackground)}</p>`);
+    paintJob(g.id);
+    job.p.then(() => { if (my === epoch) render(); }, () => { if (my === epoch) $('h2')!.textContent = T.engineFail; });
+    return;
+  }
+
+  const userIsWhite = g.userColor === 'white';
+  root.innerHTML = `
+  ${topbar(title, true)}
+  <main class="review">
+    <div class="rv-sticky">
+      <div class="board-wrap"><div class="evalbar" aria-hidden="true"><i></i><span></span></div><div id="rv-board"></div></div>
+      <nav class="stepper" aria-label="moves" dir="ltr">
+        <button class="icon-btn" data-step="first" aria-label="${esc(T.first)}"><svg viewBox="0 0 24 24"><path d="M6 5v14M18 5l-8 7 8 7"/></svg></button>
+        <button class="icon-btn" data-step="prev" aria-label="${esc(T.prev)}"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
+        <span class="ply"></span>
+        <button class="icon-btn" data-step="next" aria-label="${esc(T.nextMove)}"><svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></button>
+        <button class="icon-btn" data-step="last" aria-label="${esc(T.last)}"><svg viewBox="0 0 24 24"><path d="M18 5v14M6 5l8 7-8 7"/></svg></button>
+      </nav>
+      <div class="movestrip" dir="ltr">${rv.moves.map(m => `${m.color === 'white' ? `<span class="n">${m.moveNumber}.</span>` : ''}<button class="mv cls-t-${m.cls}" data-ply="${m.ply}">${esc(m.san)}${BAD.includes(m.cls) || m.cls === 'brilliant' || m.cls === 'great' ? `<sup>${esc(CLASS_SYMBOL[m.cls])}</sup>` : ''}</button>`).join('')}</div>
+    </div>
+    <div id="rv-card"></div>
+    <section class="block summary">
+      <table class="sum"><thead><tr><th></th><th>${esc(userIsWhite ? `${T.white} (${T.you})` : T.white)}</th><th>${esc(!userIsWhite ? `${T.black} (${T.you})` : T.black)}</th></tr></thead>
+      <tbody><tr class="acc"><th>${esc(T.accuracy)}</th><td>${ltr(rv.accuracy.white)}</td><td>${ltr(rv.accuracy.black)}</td></tr>
+      ${REVIEW_CLASSES.map(c => `<tr><th>${clsBadge(c)} ${esc(T.cls[c])}</th><td>${ltr(rv.counts.white[c] ?? 0)}</td><td>${ltr(rv.counts.black[c] ?? 0)}</td></tr>`).join('')}</tbody></table>
+    </section>
+  </main>`;
+  bindCommon();
+  $('.evalbar')!.classList.toggle('flipped', g.userColor === 'black');
+  let trying: { fen: string; history: string[] } | null = null;
+  const board = new Board($('#rv-board')!, { orientation: g.userColor, label: title, onMove: uci => void tryHere(uci) });
+  boards.push(board);
+  let lineCtl: { stop(): void } | null = null;
+
+  // try your own move right here, on the review board: the place in the game is kept
+  const startTry = (fen: string, history = [fen]) => {
+    lineCtl?.stop(); lineCtl = null;
+    trying = { fen: history[0], history };
+    board.setFen(history[history.length - 1]);
+    board.clearDecor();
+    board.setInteractive(true);
+    $('#rv-card')!.innerHTML = `<p class="prompt">${esc(T.tryOnBoard)}</p><div class="chips">${chip(T.backToGame, 'retry', 'data-act="back-game"')}</div>`;
+    on('[data-act="back-game"]', show);
+  };
+  async function tryHere(uci: string) {
+    if (!trying) return;
+    const fen = trying.history[trying.history.length - 1];
+    const mine = trying;
+    lineCtl?.stop(); lineCtl = null;
+    board.setFen(fen); board.clearDecor(); board.play(uci);
+    board.locked = true;
+    $('#rv-card')!.innerHTML = `<p class="thinking">${esc(T.thinking)}</p>`;
+    let m: ReviewedMove | null = null;
+    try { m = await judgeAt(fen, uci); } catch { m = null; }
+    if (trying !== mine || !$('#rv-card')) return;
+    board.locked = false;
+    if (!m) { $('#rv-card')!.innerHTML = `<p class="notice">${esc(T.engineFail)}</p><div class="chips">${chip(T.backToGame, 'retry', 'data-act="back-game"')}</div>`; on('[data-act="back-game"]', show); return; }
+    const c = new Chess(fen); c.move({ from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: (uci[4] as never) || 'q' });
+    mine.history.push(c.fen());
+    board.setMarks([[m.uci.slice(0, 2), BAD.includes(m.cls) ? 'bad' : 'good'], [m.uci.slice(2, 4), BAD.includes(m.cls) ? 'bad' : 'good']]);
+    board.setBadge({ sq: m.uci.slice(2, 4), cls: m.cls, label: CLASS_SYMBOL[m.cls] });
+    const cp = m.evalAfter, mate = m.mateAfter, over = m.over;
+    setEvalBar(over === '1-0' ? 100 : over === '0-1' ? 0 : over ? 50 : mate !== undefined ? (mate > 0 ? 100 : 0) : winPct(cp), evalLabel(cp, mate, over));
+    const card = $('#rv-card')!;
+    card.innerHTML = moveCard(m);
+    card.querySelector('.chips')!.insertAdjacentHTML('beforeend', chip(T.undo, 'retry', 'data-act="try-undo"') + chip(T.backToGame, 'retry', 'data-act="back-game"'));
+    card.querySelectorAll<HTMLElement>('[data-line]').forEach(b => (b.onclick = () => {
+      lineCtl?.stop();
+      board.setInteractive(false);
+      lineCtl = b.dataset.line === 'punish' ? playLine(board, m!.fenBefore, m!.punishLine, m!.uci) : playLine(board, m!.fenBefore, m!.bestLine);
+    }));
+    on('[data-act="try-undo"]', () => { mine.history.pop(); startTry(mine.history[0], mine.history); });
+    on('[data-act="back-game"]', show);
+  }
+
+  const show = () => {
+    lineCtl?.stop(); lineCtl = null;
+    trying = null;
+    board.setInteractive(false);
+    const m = reviewPly > 0 ? rv.moves[reviewPly - 1] : null;
+    board.setFen(m ? m.fenAfter : new Chess().fen());
+    board.clearDecor();
+    if (m) {
+      board.setMarks([[m.uci.slice(0, 2), BAD.includes(m.cls) ? 'bad' : 'good'], [m.uci.slice(2, 4), BAD.includes(m.cls) ? 'bad' : 'good']]);
+      board.setBadge({ sq: m.uci.slice(2, 4), cls: m.cls, label: CLASS_SYMBOL[m.cls] });
+      if (m.uci !== m.bestUci && m.cls !== 'book') board.setArrows([{ from: m.bestUci.slice(0, 2), to: m.bestUci.slice(2, 4), color: 'best' }]);
+    }
+    const cp = m ? m.evalAfter : 30, mate = m?.mateAfter, over = m?.over;
+    const whitePct = over === '1-0' ? 100 : over === '0-1' ? 0 : over ? 50 : mate !== undefined ? (mate > 0 ? 100 : 0) : winPct(cp);
+    setEvalBar(whitePct, evalLabel(cp, mate, over));
+    $('.ply')!.innerHTML = ltr(`${reviewPly} / ${rv.moves.length}`);
+    $('#rv-card')!.innerHTML = m ? moveCard(m, { tryHere: true }) : `<p class="sub">${esc(T.gamesSub)}</p>`;
+    root.querySelectorAll('.mv.now').forEach(x => x.classList.remove('now'));
+    const cur = $(`.mv[data-ply="${reviewPly}"]`);
+    cur?.classList.add('now');
+    const strip = $('.movestrip')!;
+    strip.scrollLeft = cur ? cur.offsetLeft - strip.clientWidth / 2 + cur.clientWidth / 2 : 0;
+    if (!m) return;
+    root.querySelectorAll<HTMLElement>('[data-line]').forEach(b => (b.onclick = () => {
+      const punish = b.dataset.line === 'punish';
+      lineCtl?.stop();
+      lineCtl = punish ? playLine(board, m.fenBefore, m.punishLine, m.uci) : playLine(board, m.fenBefore, m.bestLine);
+      const chips = $('#rv-card .chips')!;
+      if (!chips.querySelector('[data-act="hide"]')) chips.insertAdjacentHTML('beforeend', chip(T.hideLine, 'retry', 'data-act="hide"'));
+      on('[data-act="hide"]', show);
+    }));
+    on('[data-act="try-here"]', () => startTry(m.fenBefore));
+  };
+  const step = (k: string) => {
+    reviewPly = k === 'first' ? 0 : k === 'last' ? rv.moves.length : Math.max(0, Math.min(rv.moves.length, reviewPly + (k === 'next' ? 1 : -1)));
+    show();
+  };
+  root.querySelectorAll<HTMLElement>('[data-step]').forEach(b => (b.onclick = () => step(b.dataset.step!)));
+  root.querySelectorAll<HTMLElement>('[data-ply]').forEach(b => (b.onclick = () => { reviewPly = Number(b.dataset.ply); show(); }));
+  show();
+}
+
+// ---------- explore: try your own moves ----------
+let exploreCtx = { fen: '', orientation: 'white' as Color, first: '' as string | undefined };
+
+function openExplore(fen: string, orientation: Color, first?: string) { exploreCtx = { fen, orientation, first }; go('explore'); }
+
+function renderExplore() {
+  const T = t();
+  root.innerHTML = `
+  ${topbar(esc(T.exploreTitle), true)}
+  <main class="explore">
+    <p class="sub">${esc(T.exploreIntro)}</p>
+    <div id="ex-board"></div>
+    <div id="ex-card" aria-live="polite"></div>
+  </main>
+  <nav class="thumbbar">
+    <button class="ghost-btn" data-act="undo">${esc(T.undo)}</button>
+    <button class="ghost-btn" data-act="reset">${esc(T.resetPos)}</button>
+  </nav>`;
+  bindCommon();
+  const history: string[] = [exploreCtx.fen];
+  let lineCtl: { stop(): void } | null = null;
+  let busy = false;
+  const board = new Board($('#ex-board')!, { orientation: exploreCtx.orientation, interactive: true, onMove: uci => void tryMove(uci) });
+  boards.push(board);
+  board.setFen(exploreCtx.fen);
+  const card = $('#ex-card')!;
+  const my = epoch;
+
+  let gen = 0; // bumped by undo / start again: a judgement that comes back later is for an old position
+  async function tryMove(uci: string) {
+    if (busy) return;
+    lineCtl?.stop();
+    const mine = ++gen;
+    const fenBefore = history[history.length - 1];
+    board.setFen(fenBefore);
+    const c = new Chess(fenBefore);
+    let mv;
+    try { mv = c.move({ from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: (uci[4] as never) || 'q' }); } catch { return; }
+    board.play(uci);
+    history.push(c.fen());
+    busy = true;
+    board.locked = true;
+    card.innerHTML = `<p class="thinking">${esc(T.thinking)}</p>`;
+    try {
+      const [pre, post] = [await liveEval(fenBefore, 'deep', 2), await liveEval(c.fen(), 'deep', 1)];
+      if (my !== epoch) return;
+      if (mine !== gen) return; // taken back while the engine was thinking
+      const ply = (Number(fenBefore.split(' ')[5]) - 1) * 2 + (fenBefore.split(' ')[1] === 'w' ? 1 : 2);
+      const m = judgeMove(fenBefore, mv, pre, post, { ply, book: isBookMove(positionKey(fenBefore), mv.san), prevCls: null });
+      board.setMarks([[m.uci.slice(0, 2), BAD.includes(m.cls) ? 'bad' : 'good'], [m.uci.slice(2, 4), BAD.includes(m.cls) ? 'bad' : 'good']]);
+      board.setBadge({ sq: m.uci.slice(2, 4), cls: m.cls, label: CLASS_SYMBOL[m.cls] });
+      card.innerHTML = moveCard(m) ;
+      const reply = post.lines[0]?.pv[0];
+      if (reply) card.querySelector('.chips')!.insertAdjacentHTML('beforeend', chip(T.oppReply, 'play', 'data-act="reply"'));
+      card.querySelectorAll<HTMLElement>('[data-line]').forEach(b => (b.onclick = () => {
+        lineCtl?.stop();
+        lineCtl = b.dataset.line === 'punish' ? playLine(board, m.fenBefore, m.punishLine, m.uci) : playLine(board, m.fenBefore, m.bestLine);
+        board.locked = true;
+        if (!card.querySelector('[data-act="hide"]')) card.querySelector('.chips')!.insertAdjacentHTML('beforeend', chip(T.hideLine, 'retry', 'data-act="hide"'));
+        on('[data-act="hide"]', () => { lineCtl?.stop(); board.setFen(history[history.length - 1]); board.locked = false; });
+      }));
+      on('[data-act="reply"]', () => {
+        lineCtl?.stop();
+        const cur = history[history.length - 1];
+        board.setFen(cur);
+        const cc = new Chess(cur);
+        try { cc.move({ from: reply!.slice(0, 2), to: reply!.slice(2, 4), promotion: (reply![4] as never) || undefined }); } catch { return; }
+        board.play(reply!);
+        history.push(cc.fen());
+        board.locked = false;
+        card.innerHTML = `<p class="sub">${esc(T.exploreIntro)}</p>`;
+      });
+    } catch {
+      if (mine === gen) card.innerHTML = `<p class="notice">${esc(T.engineFail)}</p>`;
+    } finally {
+      if (mine === gen) { busy = false; board.locked = false; }
+    }
+  }
+
+  // a shown line locks the board: going back (one move or to the start) must always unlock it
+  const backTo = (n: number) => {
+    lineCtl?.stop(); lineCtl = null;
+    gen++; busy = false;
+    history.length = Math.max(1, n);
+    // never stop on the other side's turn (after "their reply"): you could not move any of your pieces
+    while (history.length > 1 && new Chess(history[history.length - 1]).turn() !== exploreCtx.orientation[0]) history.length--;
+    board.setFen(history[history.length - 1]);
+    board.clearDecor();
+    board.locked = false;
+    card.innerHTML = '';
+  };
+  on('[data-act="undo"]', () => backTo(history.length - 1));
+  on('[data-act="reset"]', () => backTo(1));
+  if (exploreCtx.first) void tryMove(exploreCtx.first);
+}
+
+// ---------- top 5 lines of an opening ----------
+let linesFor: MainOpening | null = null;
+const linesMemo = new Map<string, LinesResult>();
+type LineTrap = { blunder: number; idea: string; cls?: ReviewClass; note?: string };
+interface LineTask { line: number; mode: 'watch' | 'practice'; start: number; kind: 'watch' | 'full' | 'middle' | 'quiz' | 'punish'; trap?: LineTrap }
+type LineSel = { lines: string[][]; tasks: LineTask[]; idx: number; name: string; color: Color; focusPly?: number; played?: string; notes?: Record<number, { san: string; cls: string }>; trap?: LineTrap };
+let lineSel: LineSel | null = null;
+/** line screens under the current one (a punishment opened from a main line) */
+const lineReturn: LineSel[] = [];
+
+/** The library's openings ship with their lines (scripts/build-lib-lines.ts): no waiting, no network. */
+const bundledMemo = new Map<string, LinesResult | null>();
+/** Masters' lines from an opening's first moves that turn into another opening (the King's Indian start also leads to the Grünfeld). */
+const LINES_NOT: Record<string, string[]> = { 'd4 Nf6 c4 g6': ['Grünfeld Defense'] };
+function bundledLines(rootMoves: string[]): LinesResult | null {
+  const key = rootMoves.join(' ');
+  if (bundledMemo.has(key)) return bundledMemo.get(key)!;
+  const b = (LIB_LINES as unknown as Record<string, LinesResult>)[key];
+  const not = LINES_NOT[key] ?? [];
+  const keep = (l: PopularLine) => !not.includes(classify(l.moves)?.family ?? '');
+  let res: LinesResult | null = null;
+  if (b?.lines.length) {
+    res = { ...b, lines: b.lines.filter(keep) };
+    // openings that masters rarely play: fill up to 5 from the opening book, other branches only
+    if (res.lines.length < 5) {
+      const head = (l: PopularLine) => l.moves.slice(0, rootMoves.length + 5).join(' ');
+      const extra = diverseLines(bookLines(rootMoves, 60).filter(keep), 5, rootMoves.length).filter(l => !res!.lines.some(x => head(x) === head(l)));
+      res.lines = [...res.lines, ...extra].slice(0, 5);
+    }
+  }
+  bundledMemo.set(key, res);
+  return res;
+}
+
+function openLines(o: MainOpening) { linesFor = o; go('lines'); }
+
+async function getLines(o: MainOpening): Promise<LinesResult> {
+  const key = `${o.root.join(' ')}`;
+  const hit = linesMemo.get(key);
+  if (hit) return hit;
+  const b = bundledLines(o.root);
+  if (b) {
+    const res: LinesResult = { ...b };
+    const branch = ownBranch(res.lines, o.root.length, games, o.color);
+    if (branch) { const l = bookLines(branch, 3); if (l.length) res.own = { prefix: branch, lines: l }; }
+    linesMemo.set(key, res);
+    return res;
+  }
+  const saved = await load<Record<string, LinesResult & { at: number; v?: number }>>(KEYS.lines, {});
+  const s = saved[key];
+  if (s && s.v === 3 && Date.now() - s.at < 30 * 86400_000 && s.source !== 'book') { linesMemo.set(key, s); return s; }
+  let res: LinesResult;
+  try {
+    const token = await load<string | null>(KEYS.lichessToken, null);
+    const source = token ? 'lichess' : 'masters';
+    const ex = explorer(httpGet(), source, token ?? undefined);
+    // the main lines that really differ (not five copies of the most played one)
+    const r = await diverseTopLines(o.root, ex);
+    if (!r.lines.length) throw new Error('empty');
+    res = { source, ...r };
+    const branch = ownBranch(r.lines, o.root.length, games, o.color);
+    if (branch) {
+      try {
+        const own = await diverseTopLines(branch, ex, { limit: 3, maxRequests: 15 });
+        if (own.lines.length) res.own = { prefix: branch, lines: own.lines };
+      } catch { /* the main lines are enough */ }
+    }
+    saved[key] = { ...res, at: Date.now(), v: 3 };
+    void save(KEYS.lines, saved);
+  } catch {
+    res = { source: 'book', rootGames: 0, lines: diverseLines(bookLines(o.root, 25), 5, o.root.length) };
+    const branch = ownBranch(res.lines, o.root.length, games, o.color);
+    if (branch) { const l = bookLines(branch, 3); if (l.length) res.own = { prefix: branch, lines: l }; }
+  }
+  linesMemo.set(key, res);
+  return res;
+}
+
+function renderLines() {
+  const T = t(), o = linesFor!;
+  root.innerHTML = `
+  ${topbar(esc(T.linesFor(openingName(o.family), o.color === 'white')), true)}
+  <main class="lines"><p class="thinking">${esc(T.loadingLines)}</p></main>`;
+  bindCommon();
+  const my = epoch;
+  void Promise.all([getLines(o), loadPunish().catch(() => null)]).then(([res, tb]) => {
+    if (my !== epoch) return;
+    const main = $('main')!;
+    if (!res.lines.length) { main.innerHTML = `<p class="notice">${esc(T.linesNone)}</p>`; return; }
+    const all: PopularLine[] = [...res.lines, ...(res.own?.lines ?? [])];
+    const mist = all.map(l => (tb ? mistakesOnLine(tb, l.moves, o.color, 6) : []));
+    // a mistake on the moves several lines share is shown once, above the lines; each card keeps its own
+    const mkey = (x: { e: PunishEntry }) => `${x.e.k} ${x.e.m}`;
+    const lineCount = new Map<string, number>();
+    mist.slice(0, res.lines.length).forEach(ms => new Set(ms.map(mkey)).forEach(k => lineCount.set(k, (lineCount.get(k) ?? 0) + 1)));
+    const shared: { at: number; e: PunishEntry }[] = [];
+    for (const ms of mist) for (const x of ms) if ((lineCount.get(mkey(x)) ?? 0) >= 2 && !shared.some(y => mkey(y) === mkey(x))) shared.push(x);
+    shared.sort((a, b) => a.at - b.at);
+    const ownM = mist.map(ms => ms.filter(x => (lineCount.get(mkey(x)) ?? 0) < 2).slice(0, 3));
+    const card = (l: PopularLine, i: number, from: number) => {
+      const fit = lineFit(l, from, games, o.color);
+      const ms = ownM[i];
+      return `<li class="card line-card">
+          <p class="line-moves" dir="ltr"><span class="root">${esc(formatLine(l.moves).split(' ').slice(0, from).join(' '))}</span> ${esc(formatLine(l.moves).split(' ').slice(from).join(' '))}</p>
+          ${l.games ? `<p class="small">${esc(T.lineStats(l.share, l.whitePct, l.drawPct, l.blackPct))}</p>` : ''}
+          <p class="small">${esc(T.yourFit(fit.games, fit.full))}</p>
+          ${fit.deviation ? `<p class="small warn-text">${esc(T.yourDev(fit.deviation.moveNumber, fit.deviation.played, fit.deviation.expected, fit.deviation.count))}</p>` : ''}
+          <div class="chips">${chip(T.practice, 'train', `data-practice="${i}"`)}${chip(T.watch, 'play', `data-watch="${i}"`)}</div>
+          ${ms.length ? `<div class="line-mist"><p class="small">${esc(T.lineMistakes)}</p><div class="chips">${ms.map((x, j) =>
+            chip(`${moveLabel(x.at, x.e.m)}${CLASS_SYMBOL[x.e.cls]} ${sharePct(x.e)}%`, 'why', `data-lmist="${i}:${j}"`, 'warn')).join('')}</div></div>` : ''}
+        </li>`;
+    };
+    const own = res.own;
+    main.innerHTML = `
+      <p class="sub">${esc(res.source === 'masters' ? T.srcMasters : res.source === 'lichess' ? T.srcLichess : T.srcBook)}</p>
+      <button class="primary" data-act="course">${esc(T.startCourse(res.lines.length))}</button>
+      <p class="sub small-gap">${esc(T.courseHow)}</p>
+      ${shared.length ? `<div class="card line-mist shared-mist"><p class="small">${esc(T.sharedMistakes)}</p><div class="chips">${shared.map((x, j) =>
+        chip(`${moveLabel(x.at, x.e.m)}${CLASS_SYMBOL[x.e.cls]} ${sharePct(x.e)}%`, 'why', `data-smist="${j}"`, 'warn')).join('')}</div></div>` : ''}
+      <ol class="line-list">${res.lines.map((l, i) => card(l, i, o.root.length)).join('')}</ol>
+      ${own ? `<h3 class="own-h">${esc(T.ownLines(formatLine(own.prefix, own.prefix.length - 1)))}</h3><p class="sub">${esc(T.ownLinesSub)}</p>
+      <ol class="line-list">${own.lines.map((l, i) => card(l, res.lines.length + i, own.prefix.length)).join('')}</ol>` : ''}`;
+    const pick = (i: number, mode: 'watch' | 'practice') => { lineSel = { lines: [all[i].moves], tasks: [{ line: 0, mode, start: 0, kind: mode === 'watch' ? 'watch' : 'full' }], idx: 0, name: o.family, color: o.color }; go('line'); };
+    on('[data-act="course"]', () => {
+      const ls = res.lines.map(l => l.moves);
+      const tasks = buildCourse(ls, o.color);
+      // after learning each line: punish the most common mistake the opponent makes on it
+      const used = new Set<string>();
+      res.lines.forEach((_, i) => {
+        // a mistake on the moves the lines share is practised once, with the first line
+        const top = [...mist[i]].sort((a, b) => rank(b.e) - rank(a.e)).find(x => !used.has(`${x.e.k} ${x.e.m}`));
+        if (!top) return;
+        used.add(`${top.e.k} ${top.e.m}`);
+        ls.push(fullLine(top.e));
+        const at = tasks.reduce((k, x, j) => (x.line === i && x.kind !== 'quiz' ? j : k), -1);
+        tasks.splice(at + 1, 0, { line: ls.length - 1, mode: 'practice', start: top.at, kind: 'punish', trap: punishTrap(top.e) });
+      });
+      lineSel = { lines: ls, tasks, idx: 0, name: o.family, color: o.color }; go('line');
+    });
+    main.querySelectorAll<HTMLElement>('[data-lmist]').forEach(b => (b.onclick = () => { const [i, j] = b.dataset.lmist!.split(':').map(Number); openPunish(ownM[i][j].e, 'practice'); }));
+    main.querySelectorAll<HTMLElement>('[data-smist]').forEach(b => (b.onclick = () => openPunish(shared[Number(b.dataset.smist)].e, 'practice')));
+    main.querySelectorAll<HTMLElement>('[data-practice]').forEach(b => (b.onclick = () => pick(Number(b.dataset.practice), 'practice')));
+    main.querySelectorAll<HTMLElement>('[data-watch]').forEach(b => (b.onclick = () => pick(Number(b.dataset.watch), 'watch')));
+  });
+}
+
+function renderLine() {
+  const T = t(), sel = lineSel!;
+  const task = sel.tasks[sel.idx];
+  const trap = task.trap ?? sel.trap;
+  const moves = sel.lines[task.line];
+  const color = sel.color;
+  const fens: string[] = [];
+  const ucis: string[] = [];
+  { const c = new Chess(); fens.push(c.fen()); for (const s of moves) { const m = c.move(s); ucis.push(m.lan); fens.push(c.fen()); } }
+  // where the opponent often goes wrong instead of the line move (main lines only)
+  const tb = punishNow();
+  const alts = new Map((!trap && tb ? mistakesOnLine(tb, moves, color, 6) : []).map(x => [x.at, x.e] as [number, PunishEntry]));
+  const userTurn = (i: number) => (i % 2 === 0) === (color === 'white');
+  // class of move i of the line: in a trap the victim's move is the blunder, and the moves before it that the book
+  // does not know are only tricks (no label); everywhere else a line move is a book move or the best move
+  const clsAt = (i: number): ReviewClass | null => {
+    if (trap && i === trap.blunder) return trap.cls ?? 'blunder';
+    const c = lineCls(fens[i], moves[i]);
+    return trap && c !== 'book' && i < trap.blunder ? null : c;
+  };
+  const sanAt = (i: number) => `${Math.floor(i / 2) + 1}${i % 2 ? '...' : '.'}${moves[i]}`;
+  const verdictAt = (i: number) => { const c = clsAt(i); return c ? verdictHtml(c, sanAt(i)) : ''; };
+  const badgeAt = (i: number) => { const c = clsAt(i); if (c) board.setBadge({ sq: ucis[i].slice(2, 4), cls: c, label: CLASS_SYMBOL[c] }); };
+  const course = sel.tasks.length > 1;
+  const isLast = sel.idx + 1 >= sel.tasks.length;
+  let idx = task.start;
+  let hintLevel = 0, wrongHere = 0;
+  const title = !course ? (task.mode === 'practice' ? T.linePractice : T.lineWatch)
+    : task.kind === 'quiz' ? T.quizTitle(sel.tasks.filter((x, i) => x.kind === 'quiz' && i <= sel.idx).length, sel.tasks.filter(x => x.kind === 'quiz').length)
+    : T.courseStep(sel.idx + 1, sel.tasks.length, task.line + 1);
+  root.innerHTML = `
+  ${topbar(esc(title), true)}
+  <main class="line">
+    <p class="opening-name">${nm(sel.name)}${course && task.kind !== 'quiz' ? ` · ${esc(T[`task_${task.kind}`])}` : ''}</p>
+    <div id="ln-board"></div>
+    <p class="line-moves chips-moves" dir="ltr">${moves.map((s, i) => `<span data-i="${i + 1}">${i % 2 === 0 ? `${i / 2 + 1}.` : ''}${esc(s)}</span>`).join(' ')}</p>
+    <div class="drill-msg" aria-live="polite"></div>
+  </main>
+  <nav class="thumbbar"></nav>`;
+  bindCommon();
+  const board = new Board($('#ln-board')!, { orientation: color, interactive: task.mode === 'practice', onMove: uci => onMove(uci) });
+  boards.push(board);
+  const msg = $('.drill-msg')!, bar = $('.thumbbar')!;
+  const my = epoch;
+
+  const mark = () => root.querySelectorAll<HTMLElement>('.chips-moves span').forEach(s => {
+    const i = Number(s.dataset.i);
+    s.classList.toggle('done', i <= idx);
+    s.classList.toggle('now', i === idx);
+    if (task.mode === 'practice') s.classList.toggle('hidden', i > idx);
+  });
+  const goNext = () => { if (isLast) { uiBack(); return; } lineSel = { ...sel, idx: sel.idx + 1 }; render(); };
+  const nextBtn = () => `<button class="primary" data-act="next-task">${esc(isLast ? T.done : T.nextStep)}</button>`;
+
+  if (task.mode === 'watch') {
+    const show = () => {
+      board.setFen(fens[idx]);
+      board.clearDecor();
+      if (idx > 0) { board.setArrows([{ from: ucis[idx - 1].slice(0, 2), to: ucis[idx - 1].slice(2, 4), color: 'line' }]); badgeAt(idx - 1); }
+      const end = idx >= ucis.length;
+      const note = idx > 0 ? sel.notes?.[idx - 1] : undefined;
+      const noteHtml = note ? `<p class="wrong">${esc(T.yourMoveHere(moves[idx - 1], note.san, noteCls(note.cls)))}</p>` : '';
+      const trapNote = trap && idx === trap.blunder + 1 ? `<p class="wrong">${esc(trap.note ?? T.trapBlunder(moves[trap.blunder]))}</p>` : '';
+      const alt = !trap && idx < ucis.length ? alts.get(idx) : undefined;
+      const altHtml = alt ? `<div class="alt-here"><p class="hint-msg">${esc(T.altHere(moveLabel(idx, alt.m), sharePct(alt), T.cls[alt.cls], moveLabel(idx + 1, alt.pv[0])))}</p><div class="chips">${chip(T.punishIt, 'train', 'data-act="alt"')}</div></div>` : '';
+      msg.innerHTML = end ? `${noteHtml}<p class="prompt">${esc(T.lineEnd)}</p>${trap ? `<p>${rich(trap.idea)}</p>` : ''}${course ? '' : `<div class="chips">${chip(T.practice, 'train', 'data-act="to-practice"')}</div>`}`
+        : `${idx > 0 ? verdictAt(idx - 1) : ''}${trapNote}${noteHtml}${altHtml}<p class="sub">${esc(T.watchHow)}</p>`;
+      bar.innerHTML = `
+        <button class="ghost-btn" data-k="-1" aria-label="${esc(T.prev)}" ${idx === 0 ? 'disabled' : ''}><svg viewBox="0 0 24 24" class="flip"><path d="M15 5l-7 7 7 7"/></svg></button>
+        ${end && course ? nextBtn() : `<button class="primary" data-k="1" ${end ? 'disabled' : ''}>${esc(T.nextMove)}</button>`}`;
+      root.querySelectorAll<HTMLElement>('[data-k]').forEach(b => (b.onclick = () => { idx = Math.max(0, Math.min(ucis.length, idx + Number(b.dataset.k))); show(); }));
+      on('[data-act="next-task"]', goNext);
+      on('[data-act="alt"]', () => { if (alt) { lineReturn.push({ ...sel, tasks: sel.tasks.map((x, j) => (j === sel.idx ? { ...x, start: idx } : x)) }); openPunish(alt, 'practice', true); } });
+      on('[data-act="to-practice"]', () => { lineSel = { ...sel, tasks: [{ ...task, mode: 'practice', kind: 'full' }], idx: 0 }; render(); });
+      mark();
+    };
+    root.querySelectorAll<HTMLElement>('.chips-moves span').forEach(s => (s.onclick = () => { idx = Number(s.dataset.i); show(); }));
+    show();
+    return;
+  }
+
+  // practice: the app plays the other side, the user plays theirs; no try limit, the answer comes after 3 misses
+  let mistakes = 0;
+  const autoplay = async () => {
+    while (idx < ucis.length && !userTurn(idx)) {
+      board.locked = true;
+      await sleep(450);
+      if (my !== epoch) return;
+      board.play(ucis[idx]);
+      badgeAt(idx);
+      idx++;
+    }
+    board.locked = false;
+    mark();
+    prompt();
+  };
+  const prompt = (extra = '') => {
+    if (idx >= ucis.length) {
+      board.setInteractive(false);
+      msg.innerHTML = `${lastNote}<div class="result ${mistakes ? 'soso' : 'ok'}"><p class="prompt">${esc(mistakes ? T.lineDoneErrors(mistakes) : T.lineDone)}</p>${trap ? `<p>${rich(trap.idea)}</p>` : ''}
+        ${course && isLast && sel.tasks.some(x => x.kind === 'quiz') ? `<p>${esc(T.courseDone)}</p>` : ''}</div>`;
+      bar.innerHTML = `<button class="ghost-btn" data-act="again">${esc(T.retry)}</button>${course ? nextBtn() : `<button class="primary" data-act="back2">${esc(T.done)}</button>`}`;
+      on('[data-act="again"]', () => render());
+      on('[data-act="back2"]', () => uiBack());
+      on('[data-act="next-task"]', goNext);
+      return;
+    }
+    const mine = ucis.filter((_, i) => userTurn(i) && i >= task.start).length;
+    const done = ucis.slice(0, idx).filter((_, i) => userTurn(i) && i >= task.start).length;
+    const yours = sel.notes?.[idx];
+    const focus = yours ? `<p class="hint-msg">${esc(T.focusHere(yours.san))}</p>` : '';
+    const trapHere = trap?.note && idx === trap.blunder + 1 ? `<p class="wrong">${esc(trap.note)}</p>` : '';
+    msg.innerHTML = `${extra ? '' : lastNote}<p class="prompt">${esc(task.start > 0 && done === 0 ? T.continueLine : T.linePractice)}</p><p class="sub">${ltr(`${done} / ${mine}`)}</p>${trapHere}${focus}${extra}`;
+    bar.innerHTML = `<button class="ghost-btn" data-act="hint" ${hintLevel >= 2 ? 'disabled' : ''}>${esc(hintLevel === 0 ? T.hint1 : T.hint2)}</button>`;
+    on('[data-act="hint"]', () => { hint(hintLevel + 1); prompt(`<p class="hint-msg">${esc(hintLevel >= 2 ? T.hint2Done : T.hint1Done)}</p>`); });
+  };
+  const hint = (level: number) => {
+    const exp = ucis[idx];
+    hintLevel = Math.max(hintLevel, Math.min(2, level));
+    board.setMarks([[exp.slice(0, 2), 'hint']]);
+    board.setArrows(hintLevel >= 2 ? [{ from: exp.slice(0, 2), to: exp.slice(2, 4), color: 'best' }] : []);
+  };
+  let badHere = false;
+  let lastNote = '';
+  let judging = false, shownLine: { stop(): void } | null = null;
+  function onMove(uci: string) {
+    const exp = ucis[idx];
+    if (!exp || !userTurn(idx) || judging) return;
+    shownLine?.stop(); shownLine = null;
+    if (uci.slice(0, 4) === exp.slice(0, 4)) {
+      board.setFen(fens[idx]);
+      board.clearDecor();
+      board.play(exp);
+      badgeAt(idx);
+      lastNote = verdictAt(idx);
+      idx++;
+      hintLevel = 0; wrongHere = 0; badHere = false;
+      void autoplay();
+      return;
+    }
+    // another move: show it and judge it like in a game review, then let the user take it back
+    const here = idx, fen = fens[here];
+    board.setFen(fen);
+    board.clearDecor();
+    board.play(uci);
+    board.locked = true;
+    judging = true;
+    msg.innerHTML = `<p class="thinking">${esc(T.thinking)}</p>`;
+    bar.innerHTML = '';
+    void (async () => {
+      let m: ReviewedMove | null = null;
+      try { m = await judgeAt(fen, uci); } catch { m = null; }
+      judging = false;
+      if (my !== epoch || idx !== here) return;
+      const good = !!m && GOODISH.includes(m.cls);
+      // every try moves the hints on; only a bad move counts as a mistake (once per move)
+      wrongHere++;
+      if (!good) { navigator.vibrate?.(30); if (!badHere) { badHere = true; mistakes++; } }
+      const san = m?.san ?? uciToSan(fen, uci) ?? uci;
+      if (m) board.setBadge({ sq: m.uci.slice(2, 4), cls: m.cls, label: CLASS_SYMBOL[m.cls] });
+      board.setMarks([[uci.slice(2, 4), good ? 'good' : 'bad']]);
+      const head = !m ? `<p class="wrong">${esc(T.lineWrong(san))}</p>`
+        : good && m.cls === 'book' ? `<p class="hint-msg">${esc(T.lineOtherBook(san))}</p>`
+        : good ? `<p class="hint-msg">${esc(T.lineAlsoGood(san, T.cls[m.cls]))}</p>`
+        : `<p class="wrong">${esc(T.lineNotIt(san, T.cls[m.cls]))}</p>${moveCard(m)}`;
+      const answer = wrongHere >= 3 ? `<p class="hint-msg">${esc(T.playTheAnswer(moves[here]))}</p>` : '';
+      msg.innerHTML = head + answer;
+      bar.innerHTML = `<button class="primary" data-act="take-back">${esc(T.retry)}</button>`;
+      msg.querySelectorAll<HTMLElement>('[data-line]').forEach(b => (b.onclick = () => {
+        if (!m) return;
+        shownLine?.stop();
+        shownLine = b.dataset.line === 'punish' ? playLine(board, fen, m.punishLine, m.uci) : playLine(board, fen, m.bestLine);
+      }));
+      on('[data-act="take-back"]', () => {
+        shownLine?.stop(); shownLine = null;
+        board.setFen(fen);
+        board.clearDecor();
+        if (here > 0) board.setArrows([{ from: ucis[here - 1].slice(0, 2), to: ucis[here - 1].slice(2, 4), color: 'line' }]);
+        board.locked = false;
+        if (wrongHere >= 2) hint(wrongHere >= 3 ? 2 : 1);
+        prompt(answer || (wrongHere >= 2 ? `<p class="hint-msg">${esc(T.hint1Done)}</p>` : ''));
+      });
+    })();
+  }
+  board.setFen(fens[idx]);
+  if (idx > 0) board.setArrows([{ from: ucis[idx - 1].slice(0, 2), to: ucis[idx - 1].slice(2, 4), color: 'line' }]);
+  mark();
+  void autoplay();
+}
+
+/** The learning path for a set of lines: watch, play it all, finish it from the middle; then a mixed test. */
+function buildCourse(lines: string[][], color: Color): LineTask[] {
+  const userPly = (i: number) => (i % 2 === 0) === (color === 'white');
+  const mid = (len: number) => { let p = Math.floor(len / 2); while (p > 0 && !userPly(p)) p--; return p; };
+  const tasks: LineTask[] = [];
+  lines.forEach((l, i) => {
+    tasks.push({ line: i, mode: 'watch', start: 0, kind: 'watch' });
+    tasks.push({ line: i, mode: 'practice', start: 0, kind: 'full' });
+    if (l.length >= 6) tasks.push({ line: i, mode: 'practice', start: mid(l.length), kind: 'middle' });
+  });
+  // test: 3 lines in a shuffled order, from a random point, as one would meet them in a game
+  const order = lines.map((_, i) => i).sort(() => Math.random() - 0.5).slice(0, Math.min(3, lines.length));
+  for (const i of order) {
+    const userPlies = lines[i].map((_, p) => p).filter(p => userPly(p) && p >= 2 && p <= lines[i].length - 3);
+    tasks.push({ line: i, mode: 'practice', start: userPlies.length ? userPlies[Math.floor(Math.random() * userPlies.length)] : 0, kind: 'quiz' });
+  }
+  return tasks;
+}
+
+// ---------- punish the opponent's common mistakes ----------
+const moveLabel = (i: number, san: string) => `${Math.floor(i / 2) + 1}${i % 2 ? '...' : '.'}${san}`;
+function gainText(e: PunishEntry): string {
+  const T = t(), g = gainOf(e);
+  switch (g.kind) {
+    case 'mate': return T.gainMate(g.n);
+    case 'material': {
+      const list = (o: Partial<Record<string, number>>) => ['q', 'r', 'b', 'n', 'p'].filter(k => o[k]).map(k => T.piece(k, o[k]!)).join(T.and);
+      return T.gainMat(list(g.won), list(g.lost));
+    }
+    default: return T.gainEdge(g.pawns);
+  }
+}
+function punishIdea(e: PunishEntry): string {
+  const T = t();
+  const mv = moveLabel(e.p.length, e.m), ans = moveLabel(e.p.length + 1, e.pv[0]);
+  const found = e.f === undefined ? '' : ' ' + (e.f < 50 ? T.punishFound(e.f) : T.punishFoundMany(e.f));
+  return `${T.punishCard(mv, sharePct(e), T.cls[e.cls])} ${T.punishHow(ans, gainText(e))}${found}`;
+}
+function punishTrap(e: PunishEntry): LineTrap {
+  const T = t(), at = e.p.length;
+  return { blunder: at, cls: e.cls, idea: punishIdea(e), note: T.punishNote(moveLabel(at, e.m), T.cls[e.cls], sharePct(e)) };
+}
+/** `fromLine`: opened on top of a line screen (the caller saved that line in lineReturn). */
+function openPunish(e: PunishEntry, mode: 'watch' | 'practice', fromLine = false) {
+  lineSel = {
+    lines: [fullLine(e)], tasks: [{ line: 0, mode, start: e.p.length, kind: mode === 'watch' ? 'watch' : 'middle' }], idx: 0,
+    name: classify(e.p)?.family ?? '', color: punisherOf(e), trap: punishTrap(e),
+  };
+  go('line');
+}
+/** One card: where it happens, the mistake, the punishment; boards are drawn after the HTML is in place. */
+function punishCard(e: PunishEntry, id: string, extra = '', title = ''): string {
+  const T = t();
+  return `<li class="card punish-card">
+    <div class="punish-board" data-pboard="${esc(id)}"></div>
+    <div class="pc-body">
+      ${title ? `<p class="pc-title">${esc(openingName(title))}</p>` : ''}
+      <p class="line-moves small" dir="ltr">${esc(formatLine([...e.p, e.m]))}${esc(CLASS_SYMBOL[e.cls])}</p>
+      <p class="small">${rich(punishIdea(e))}</p>
+      ${extra}
+    </div>
+    <div class="chips">${chip(T.punishIt, 'train', `data-punish="${esc(id)}"`)}${chip(T.watch, 'play', `data-punish-watch="${esc(id)}"`)}</div>
+  </li>`;
+}
+function bindPunish(scope: HTMLElement, byId: Map<string, PunishEntry>) {
+  scope.querySelectorAll<HTMLElement>('[data-pboard]').forEach(el => {
+    const e = byId.get(el.dataset.pboard!)!;
+    const c = new Chess();
+    for (const s of e.p) c.move(s);
+    const mv = c.move(e.m);
+    const b = new Board(el, { orientation: punisherOf(e), label: e.m });
+    b.setFen(c.fen());
+    b.setArrows([{ from: mv.from, to: mv.to, color: 'played' }]);
+    b.setBadge({ sq: mv.to, cls: e.cls, label: CLASS_SYMBOL[e.cls] });
+    boards.push(b);
+  });
+  scope.querySelectorAll<HTMLElement>('[data-punish]').forEach(b => (b.onclick = () => openPunish(byId.get(b.dataset.punish!)!, 'practice')));
+  scope.querySelectorAll<HTMLElement>('[data-punish-watch]').forEach(b => (b.onclick = () => openPunish(byId.get(b.dataset.punishWatch!)!, 'watch')));
+}
+
+/** Report: the opponent mistakes in the positions the user's own games reach. */
+function fillPunishMine(el: HTMLElement) {
+  const T = t(), my = epoch;
+  void loadPunish().then(tb => {
+    if (my !== epoch || !games.length) return;
+    const res = punishInGames(tb, games, m => classify(m)?.family);
+    const byId = new Map<string, PunishEntry>();
+    const group = (color: Color, list: PunishInGames[]) => list.length ? `<h4 class="punish-as">${esc(T.punishAs(color === 'white'))}</h4>
+      <ul class="cards">${list.map((x, i) => {
+        const id = `${color}${i}`; byId.set(id, x.e);
+        return punishCard(x.e, id, `<p class="small sub">${esc(T.punishInYour(x.reached, x.met, x.punished))}</p>`, x.family ?? classify(x.e.p)?.family ?? '');
+      }).join('')}</ul>` : '';
+    const html = group('white', res.white) + group('black', res.black);
+    if (!html) return;
+    el.innerHTML = `<h3>${esc(T.punishMineTitle)}</h3><p class="sub">${esc(T.punishMineSub(tb.band))}</p>${html}`;
+    // three cards first; the rest one tap away
+    const cards = [...el.querySelectorAll<HTMLElement>('.punish-card')];
+    if (cards.length > 3) {
+      cards.slice(3).forEach(c => (c.hidden = true));
+      el.querySelectorAll<HTMLElement>('.punish-as').forEach(h => { const ul = h.nextElementSibling as HTMLElement; if (ul && [...ul.children].every(c => (c as HTMLElement).hidden)) { h.hidden = true; ul.hidden = true; } });
+      el.insertAdjacentHTML('beforeend', `<button class="ghost-btn wide more-btn" data-act="punish-more">${esc(T.punishMore)}</button>`);
+      el.querySelector<HTMLElement>('[data-act="punish-more"]')!.onclick = ev => { el.querySelectorAll<HTMLElement>('[hidden]').forEach(x => (x.hidden = false)); (ev.currentTarget as HTMLElement).remove(); };
+    }
+    el.hidden = false;
+    bindPunish(el, byId);
+  });
+}
+
+// ---------- openings library ----------
+let libOpening: LibOpening | null = null;
+const libName = (o: LibOpening) => (getLang() === 'ar' ? o.nameAr : o.name);
+
+function renderLibrary() {
+  const T = t();
+  const mine = new Set((report?.mainOpenings ?? []).map(o => `${o.color}|${o.family}`));
+  const group = (color: Color) => LIBRARY.filter(o => o.color === color).map(o => `
+    <li><button class="card lib-card" data-open="${esc(o.id)}">
+      <span class="lib-main"><b>${esc(libName(o))}</b>${mine.has(`${o.color}|${o.name}`) ? ` <span class="tag">${esc(T.youPlay)}</span>` : ''}
+        <small dir="ltr">${esc(formatLine(o.root))}</small><small>${rich(libText(o.idea, getLang() as Lang))}</small>
+        <small class="lib-meta">${esc(T.libMeta(bundledLines(o.root)?.lines.length ?? 5, o.traps.length))}</small></span>
+      <span class="gr-go" aria-hidden="true"><svg viewBox="0 0 24 24" class="flip"><path d="M9 5l7 7-7 7"/></svg></span>
+    </button></li>`).join('');
+  root.innerHTML = `
+  ${topbar(esc(T.libraryTitle), stack.length > 1, stack.length > 1 ? "" : gear())}
+  <main class="library">
+    <p class="sub">${esc(T.librarySub)}</p>
+    <h3 class="lib-h">${esc(T.forWhite)}</h3><ul class="cards">${group('white')}</ul>
+    <h3 class="lib-h">${esc(T.forBlack)}</h3><ul class="cards">${group('black')}</ul>
+  </main>`;
+  bindCommon();
+  root.querySelectorAll<HTMLElement>('[data-open]').forEach(b => (b.onclick = () => { libOpening = LIBRARY.find(o => o.id === b.dataset.open)!; go('opening'); }));
+}
+
+function renderOpening() {
+  const T = t(), o = libOpening!, lang = getLang() as Lang;
+  root.innerHTML = `
+  ${topbar(esc(libName(o)), true)}
+  <main class="opening">
+    <p class="opening-name">${esc(o.color === 'white' ? T.forWhite : T.forBlack)}</p>
+    <div id="op-board" class="hero-board"></div>
+    <p class="line-moves" dir="ltr">${esc(formatLine(o.root))}</p>
+    <p>${rich(libText(o.idea, lang))}</p>
+    <button class="primary" data-act="op-lines">${esc(T.mainLinesBtn(bundledLines(o.root)?.lines.length ?? 5))}</button>
+    <section class="block punish-block" id="op-punish"><h3>${esc(T.punishTitle)}</h3><p class="thinking">${esc(T.punishLoading)}</p></section>
+    <section class="block">
+      <h3>${esc(T.trapsTitle)} <span class="count">${ltr(o.traps.length)}</span></h3>
+      ${o.traps.length ? `<ul class="cards">${o.traps.map((tr, i) => {
+        const setterWhite = tr.blunder % 2 === 1;
+        const forYou = (setterWhite ? 'white' : 'black') === o.color;
+        return `<li class="card trap-card">
+          <p><b>${rich(libText(tr.name, lang))}</b> <span class="tag ${forYou ? '' : 'warn'}">${esc(forYou ? T.trapYouSet : T.trapAvoid)}</span></p>
+          <p class="small">${rich(libText(tr.idea, lang))}</p>
+          <div class="chips">${chip(T.watch, 'play', `data-trap-watch="${i}"`)}${chip(setterWhite ? T.trapPlayWhite : T.trapPlayBlack, 'train', `data-trap-practice="${i}"`)}</div>
+        </li>`;
+      }).join('')}</ul>` : `<p class="sub">${esc(T.noTraps)}</p>`}
+    </section>
+  </main>`;
+  bindCommon();
+  const b = new Board($('#op-board')!, { orientation: o.color, label: libName(o) });
+  const c = new Chess(); for (const mv of o.root) c.move(mv);
+  b.setFen(c.fen());
+  boards.push(b);
+  on('[data-act="op-lines"]', () => openLines({ family: o.name, color: o.color, games: 0, scorePct: 0, root: o.root }));
+  const openTrap = (i: number, mode: 'watch' | 'practice') => {
+    const tr = o.traps[i];
+    lineSel = {
+      lines: [tr.moves], tasks: [{ line: 0, mode, start: 0, kind: mode === 'watch' ? 'watch' : 'full' }], idx: 0,
+      name: libText(tr.name, lang), color: tr.blunder % 2 === 1 ? 'white' : 'black', trap: { blunder: tr.blunder, idea: libText(tr.idea, lang) },
+    };
+    go('line');
+  };
+  {
+    const my = epoch, el = $('#op-punish')!;
+    void loadPunish().then(tb => {
+      if (my !== epoch) return;
+      const list = punishForOpening(tb, o.root, o.color, 3);
+      const byId = new Map(list.map((e, i) => [`o${i}`, e] as [string, PunishEntry]));
+      el.innerHTML = `<h3>${esc(T.punishTitle)}</h3>
+        ${list.length ? `<p class="sub">${esc(T.punishSub(tb.games, tb.band))}</p><ul class="cards">${list.map((e, i) => punishCard(e, `o${i}`)).join('')}</ul>` : `<p class="sub">${esc(T.punishNone)}</p>`}`;
+      bindPunish(el, byId);
+    }).catch(() => { if (my === epoch) el.hidden = true; });
+  }
+  root.querySelectorAll<HTMLElement>('[data-trap-watch]').forEach(x => (x.onclick = () => openTrap(Number(x.dataset.trapWatch), 'watch')));
+  root.querySelectorAll<HTMLElement>('[data-trap-practice]').forEach(x => (x.onclick = () => openTrap(Number(x.dataset.trapPractice), 'practice')));
 }
 
 // ---------- settings / about ----------
@@ -377,10 +1654,12 @@ async function renderSettings() {
   const T = t();
   const privacy = await privacyOptionsAvailable();
   root.innerHTML = `
-  ${topbar(T.settings, true)}
+  ${topbar(esc(T.settings), true)}
   <main class="settings">
     <label class="field"><span>${esc(T.language)}</span>
       <select id="lang"><option value="en" ${getLang() === 'en' ? 'selected' : ''}>English</option><option value="ar" ${getLang() === 'ar' ? 'selected' : ''}>العربية</option></select></label>
+    <fieldset class="field"><legend>${esc(T.theme)}</legend>
+      <div class="seg" role="radiogroup">${(['auto', 'light', 'dark'] as const).map(v => `<label><input type="radio" name="theme" value="${v}" ${themeMode === v ? 'checked' : ''}><span>${esc(T[`theme_${v}`])}</span></label>`).join('')}</div></fieldset>
     ${privacy ? `<button class="ghost-btn wide" data-act="privacy">${esc(T.privacy)}</button>` : ''}
     <button class="ghost-btn wide" data-act="about">${esc(T.about)}</button>
     <a class="ghost-btn wide" href="${esc(PRIVACY_URL)}" target="_blank" rel="noopener">${esc(T.privacy)} (web)</a>
@@ -388,37 +1667,42 @@ async function renderSettings() {
     <p class="fine">${ltr('v' + APP_VERSION)}</p>
   </main>`;
   bindCommon();
-  (root.querySelector('#lang') as HTMLSelectElement).onchange = e => {
+  ($('#lang') as HTMLSelectElement).onchange = e => {
     const l = (e.target as HTMLSelectElement).value as Lang;
-    setLang(l); void save(KEYS.settings, { lang: l }); render();
+    setLang(l); void save(KEYS.settings, { lang: l, theme: themeMode }); render();
   };
-  root.querySelector<HTMLElement>('[data-act="privacy"]')?.addEventListener('click', () => void showPrivacyOptions());
-  root.querySelector<HTMLElement>('[data-act="about"]')!.onclick = () => go('about');
-  root.querySelector<HTMLElement>('[data-act="reset"]')!.onclick = async () => {
-    for (const k of Object.values(KEYS)) await remove(k);
+  root.querySelectorAll<HTMLInputElement>('input[name="theme"]').forEach(r => (r.onchange = () => {
+    themeMode = r.value as ThemeMode;
+    applyTheme();
+    void save(KEYS.settings, { lang: getLang(), theme: themeMode });
+  }));
+  $('[data-act="privacy"]')?.addEventListener('click', () => void showPrivacyOptions());
+  on('[data-act="about"]', () => go('about'));
+  on('[data-act="reset"]', async () => {
+    for (const k of Object.values(KEYS)) if (k !== KEYS.ads) await remove(k); // the free analysis is not given again
     try { indexedDB.deleteDatabase('chess-analyzer'); } catch { /* ignore */ }
-    report = null; prevBlunder = null; queue = emptyQueue();
+    report = null; prevBlunder = null; queue = emptyQueue(); games = []; tabGames = null; reviews.clear(); linesMemo.clear();
     profile = { site: 'chesscom', username: '', count: 30, timeClass: 'all' };
     notice = esc(T.resetDone);
     stack = ['onboard']; render();
-  };
+  });
 }
 
 function renderAbout() {
   const T = t();
   root.innerHTML = `
-  ${topbar(T.licensesTitle, true)}
+  ${topbar(esc(T.licensesTitle), true)}
   <main class="about" dir="ltr">
-    <h2>Chess Analyzer ${esc(APP_VERSION)}</h2>
+    <h2>Opening Coach ${esc(APP_VERSION)}</h2>
     <p>Free software under the GNU General Public License v3 or later. You may copy, change and share it under that license. Source code: <a href="${esc(SOURCE_URL)}" target="_blank" rel="noopener">${esc(SOURCE_URL)}</a>.</p>
     <p>Written offer: for at least three years from the date you received this app, the complete corresponding source code of any version we distributed is available at the address above, or on request by email at no charge beyond the cost of shipping.</p>
-    <p>Additional permission (GPL section 7): as the copyright holder of the Chess Analyzer code, the author permits linking it with the Google Mobile Ads SDK and Google Play services. This permission does not apply to third-party GPL code such as Stockfish, which runs as a separate program.</p>
+    <p>Additional permission (GPL section 7): as the copyright holder of the Opening Coach code, the author permits linking it with the Google Mobile Ads SDK and Google Play services. This permission does not apply to third-party GPL code such as Stockfish, which runs as a separate program.</p>
     <h3>Included software</h3>
     <ul>
       <li><b>Stockfish 19</b> chess engine, GPL-3.0, by the Stockfish developers. <a href="https://github.com/official-stockfish/Stockfish" target="_blank" rel="noopener">github.com/official-stockfish/Stockfish</a>. Runs unmodified as a separate program.</li>
       <li><b>stockfish.js</b> (WebAssembly build) by Nathan Rugg and contributors, GPL-3.0. <a href="https://github.com/nmrugg/stockfish.js" target="_blank" rel="noopener">github.com/nmrugg/stockfish.js</a></li>
       <li><b>chess.js</b> by Jeff Hlywa, BSD-2-Clause.</li>
-      <li><b>Opening names</b>: lichess-org/chess-openings, CC0-1.0.</li>
+      <li><b>Opening names</b>: lichess-org/chess-openings, CC0-1.0. <b>Popular lines</b>: Lichess opening explorer (explorer.lichess.ovh).</li>
       <li><b>Chess pieces</b> "cburnett" by Colin M.L. Burnett, GPLv2 or later.</li>
       <li><b>IBM Plex Sans / Plex Sans Arabic</b> fonts, SIL Open Font License 1.1.</li>
       <li><b>Capacitor</b> (MIT) and the AdMob plugin by capacitor-community (MIT).</li>
@@ -429,17 +1713,48 @@ function renderAbout() {
   bindCommon();
 }
 
+// ---------- theme: automatic (follows the phone), light or dark ----------
+type ThemeMode = 'auto' | 'light' | 'dark';
+let themeMode: ThemeMode = 'auto';
+const darkQuery = globalThis.matchMedia?.('(prefers-color-scheme: dark)');
+function applyTheme() {
+  const dark = themeMode === 'dark' || (themeMode === 'auto' && !!darkQuery?.matches);
+  document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', dark ? '#11171D' : '#F1F4F2');
+}
+darkQuery?.addEventListener?.('change', () => { if (themeMode === 'auto') applyTheme(); });
+
 // ---------- start ----------
 export async function start() {
-  const settings = await load<{ lang?: Lang }>(KEYS.settings, {});
+  const settings = await load<{ lang?: Lang; theme?: ThemeMode }>(KEYS.settings, {});
+  themeMode = settings.theme ?? 'auto';
+  applyTheme();
   setLang(settings.lang ?? defaultLang());
   profile = await load(KEYS.profile, profile);
   report = await load<CoachReport | null>(KEYS.report, null);
+  if (report && report.version !== 9) { report = null; notice = esc(t().oldReport); }
+  games = await load<GameRecord[]>(KEYS.games, []);
+  tabGames = await load<typeof tabGames>(KEYS.tabGames, null);
+  for (const [k, v] of Object.entries(await load<Record<string, GameReview>>(KEYS.reviews, {}))) reviews.set(k, v);
+  // analyses that were cut short (the page was closed in the background): go on from the saved positions
+  const pending = await load<string[]>(KEYS.pendingReviews, []);
+  for (const id of pending) { const g = allGames().find(x => x.id === id); if (g && !reviews.has(id)) startReviewJob(g); }
+  if (!jobs.size && pending.length) savePending();
   prevBlunder = await load<number | null>(KEYS.prevBlunder, null);
   queue = await load(KEYS.queue, emptyQueue());
   stack = [report ? 'report' : 'onboard'];
+  if (await load<boolean>(KEYS.running, false)) {
+    // the last analysis was cut off (page reloaded or closed): back to the form, ready to go on
+    void save(KEYS.running, false);
+    notice = esc(t().resumeRun);
+    stack = report ? ['report', 'onboard'] : ['onboard'];
+  }
   render();
   void initAds();
   void listenLichessLogin(() => { notice = esc(t().lichessConnected); profile.site = 'lichess'; stack = report ? ['report', 'onboard'] : ['onboard']; render(); }, e => { notice = esc(String(e)); render(); });
   if (isNative()) CapApp.addListener('backButton', () => { if (!back()) void CapApp.exitApp(); });
+  else {
+    // the phone's back gesture: one screen back (go() made a history entry for every screen)
+    addEventListener('popstate', () => { back(); });
+  }
 }

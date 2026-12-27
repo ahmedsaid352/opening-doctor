@@ -13,6 +13,8 @@ export const APP_USER_AGENT = `ChessAnalyzer/${APP_VERSION} (Android; open-sourc
 export const browserGet: HttpGet = async (url, headers, signal) => {
   // Browsers send their own User-Agent; setting one would add a CORS preflight in some browsers.
   const { 'User-Agent': _ua, ...rest } = headers;
+  // dev server only (see vite.config.ts): Chess.com has no CORS header
+  if (import.meta.env?.DEV) url = url.replace('https://api.chess.com/', '/dev-proxy/chesscom/');
   try {
     const res = await fetch(url, { headers: rest, signal });
     const h: Record<string, string> = {};

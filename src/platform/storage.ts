@@ -21,5 +21,6 @@ export async function remove(key: string): Promise<void> {
 
 export const KEYS = {
   profile: 'ca.profile', report: 'ca.report', prevBlunder: 'ca.prevBlunder', queue: 'ca.queue',
-  settings: 'ca.settings', lichessToken: 'ca.lichessToken', pkce: 'ca.pkce', ads: 'ca.ads',
+  games: 'ca.games', reviews: 'ca.reviews', lines: 'ca.lines', tabGames: 'ca.tabGames', nodes: 'ca.nodes', pendingReviews: 'ca.pendingReviews',
+  settings: 'ca.settings', running: 'ca.running', lichessToken: 'ca.lichessToken', pkce: 'ca.pkce', ads: 'ca.ads',
 } as const;

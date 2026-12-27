@@ -2,7 +2,7 @@ import type { CapacitorConfig } from '@capacitor/cli';
 
 const config: CapacitorConfig = {
   appId: 'app.chessanalyzer.coach',
-  appName: 'Chess Analyzer',
+  appName: 'Opening Coach',
   webDir: 'dist',
   android: { allowMixedContent: false },
   plugins: {

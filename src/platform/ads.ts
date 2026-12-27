@@ -2,7 +2,7 @@
 // Rules (council): consent first; no interstitial on the first analysis; then at most one per run, at least
 // 10 minutes apart, shown right after tapping Analyze; a light banner on report screens only, never on boards;
 // no app-open ads. Ad failures never block anything.
-import { AdMob, AdmobConsentStatus, BannerAdPosition, BannerAdSize, MaxAdContentRating } from '@capacitor-community/admob';
+import { AdMob, AdmobConsentStatus, BannerAdPosition, BannerAdSize, MaxAdContentRating, RewardAdPluginEvents } from '@capacitor-community/admob';
 import { isNative } from './native';
 import { KEYS, load, save } from './storage';
 
@@ -10,10 +10,11 @@ export const AD_IDS = {
   // Google's official test units. Replace with the real ones from AdMob before release (see store/README).
   banner: 'ca-app-pub-3940256099942544/6300978111',
   interstitial: 'ca-app-pub-3940256099942544/1033173712',
+  rewarded: 'ca-app-pub-3940256099942544/5224354917',
 };
 const MIN_GAP_MS = 10 * 60_000;
 
-interface AdState { analyses: number; lastInterstitial: number }
+interface AdState { analyses: number; lastInterstitial: number; freeReviewUsed?: boolean }
 let ready = false;
 let bannerShown = false;
 
@@ -56,7 +57,8 @@ export async function setBanner(visible: boolean): Promise<void> {
   if (!ready) return;
   try {
     if (visible && !bannerShown) {
-      await AdMob.showBanner({ adId: AD_IDS.banner, adSize: BannerAdSize.ADAPTIVE_BANNER, position: BannerAdPosition.BOTTOM_CENTER, margin: 0 });
+      // above the tab bar (56px)
+      await AdMob.showBanner({ adId: AD_IDS.banner, adSize: BannerAdSize.ADAPTIVE_BANNER, position: BannerAdPosition.BOTTOM_CENTER, margin: 56 });
       bannerShown = true;
     } else if (!visible && bannerShown) {
       await AdMob.hideBanner();
@@ -66,3 +68,39 @@ export async function setBanner(visible: boolean): Promise<void> {
 }
 
 export const bannerVisible = () => bannerShown;
+
+// ---- rewarded ad before a single-game analysis: the first one is free, then one short ad per new game ----
+export type RewardResult = 'rewarded' | 'closed' | 'unavailable';
+
+/** True while the player still has the free game analysis. */
+export async function freeReviewLeft(): Promise<boolean> {
+  return !(await load<AdState>(KEYS.ads, { analyses: 0, lastInterstitial: 0 })).freeReviewUsed;
+}
+export async function useFreeReview(): Promise<void> {
+  const s = await load<AdState>(KEYS.ads, { analyses: 0, lastInterstitial: 0 });
+  if (!s.freeReviewUsed) { s.freeReviewUsed = true; await save(KEYS.ads, s); }
+}
+
+/**
+ * Shows a rewarded ad. 'unavailable' (web build, no fill, offline, an error) must never block the player.
+ * In the dev server a stand-in ad is shown, so the flow can be tried in a browser.
+ */
+export async function showRewarded(fake?: () => Promise<boolean>): Promise<RewardResult> {
+  if (!isNative()) {
+    if (import.meta.env?.DEV && fake) return (await fake()) ? 'rewarded' : 'closed';
+    return 'unavailable';
+  }
+  if (!ready) return 'unavailable';
+  let got = false;
+  const h = await AdMob.addListener(RewardAdPluginEvents.Rewarded, () => { got = true; });
+  try {
+    await AdMob.prepareRewardVideoAd({ adId: AD_IDS.rewarded });
+    const item = await AdMob.showRewardVideoAd();
+    if (item && Number(item.amount) > 0) got = true;
+    return got ? 'rewarded' : 'closed';
+  } catch {
+    return got ? 'rewarded' : 'unavailable';
+  } finally {
+    void h.remove();
+  }
+}

@@ -99,6 +99,10 @@ describe('pipeline + coach report', () => {
     calls = 0;
     await analyseMoves(moves, { evaluate: fakeEval, cache, nodes: { passA: 30000, passB: 200000 } });
     expect(calls).toBe(0);
+    // several engines at once (answers coming back out of order) give the same verdicts
+    const slow: typeof fakeEval = async (f, n, m) => { await new Promise(r => setTimeout(r, Math.random() * 4)); return fakeEval(f, n, m); };
+    const par = await analyseMoves(moves, { evaluate: slow, cache: memoryCache(), nodes: { passA: 30000, passB: 200000 }, parallel: 3 });
+    expect(par).toEqual(v);
 
     const rep = buildCoachReport(games, v, { site: 'chesscom', username: 'me', engine: { nps: 1, passA: 1, passB: 1, seconds: 1 } });
     expect(rep.hero).toMatchObject({ san: 'Ng5', bestSan: 'Bb5', count: 3, lost: 3 });
@@ -112,7 +116,7 @@ describe('pipeline + coach report', () => {
     expect(JSON.parse(JSON.stringify(rep)).hero.san).toBe('Ng5'); // storable
   });
 
-  it('drill: alternatives within 5% accepted, continuation, 2 misses reveal the answer, queue', async () => {
+  it('drill: alternatives within 5% accepted, continuation, no try limit, answer shown after 3 misses, queue', async () => {
     const moves = extractUserMoves(games);
     const v = await analyseMoves(moves, { evaluate: fakeEval, cache: memoryCache(), nodes: { passA: 1, passB: 2 } });
     const rep = buildCoachReport(games, v, { site: 'chesscom', username: 'me', engine: { nps: 1, passA: 1, passB: 1, seconds: 1 } });
@@ -123,8 +127,10 @@ describe('pipeline + coach report', () => {
     expect(checkMove(s, 'f1b5')).toMatchObject({ ok: true, finished: false, reply: 'a7a6' });
     expect(checkMove(s, 'b5a4')).toMatchObject({ ok: true, reply: 'g8f6' });
     expect(checkMove(s, 'a2a3')).toMatchObject({ ok: false, finished: false, hint: 'e1' });
-    expect(checkMove(s, 'a2a3')).toMatchObject({ ok: false, finished: true, answer: 'e1g1' });
-    expect(s.status).toBe('failed');
+    expect(checkMove(s, 'a2a3')).toMatchObject({ ok: false, finished: false });
+    expect(checkMove(s, 'a2a3')).toMatchObject({ ok: false, finished: false, answer: 'e1g1' }); // shown, never failed
+    expect(s.status).toBe('playing');
+    expect(checkMove(s, 'e1g1')).toMatchObject({ ok: true });
 
     let q = emptyQueue();
     const t = Date.UTC(2026, 11, 26);

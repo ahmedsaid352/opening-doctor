@@ -1,7 +1,10 @@
 // Turns engine verdicts into the coaching report: #1 leak, top 3 to train, blunder rate, weak lines, drills.
 import { CLASS_RANK, type MoveClass } from '../engine/winpct';
 import type { Color, GameRecord, Site } from '../games/types';
-import { buildReport, classify, MIN_GAMES, type OpeningReport } from '../stats/openings';
+import { buildReport, classify, familyRoot, MIN_GAMES, type OpeningReport } from '../stats/openings';
+import { Chess } from 'chess.js';
+import { positionKey } from '../games/position';
+import { bookMoves } from './book';
 import type { Fact } from './facts';
 import { uciLineToSan, type MoveVerdict } from './pipeline';
 
@@ -23,6 +26,39 @@ export interface TrainItem {
   params: Record<string, string | number>;
 }
 
+/** The coaching is about the opening: hero, top 3, repeats and weak-line deviations only use these moves. */
+export const OPENING_MOVES = 10;
+/** the mistake the report leads with comes from these first moves (later ones are middlegame for most players) */
+export const LEAD_MOVES = 8;
+
+export interface LaterMistake { drillId: string; color: Color; san: string; bestSan: string; moveNumber: number; opening: string; loss: number; gameId: string }
+
+/**
+ * A place where the user leaves opening theory (the position is in the opening book, the move is not) and it
+ * costs them. This is the heart of the report: "you play X, and at move N you go wrong".
+ */
+export interface OpeningLeak {
+  family: string; color: Color; familyGames: number; familyScore: number;
+  moveNumber: number; played: string; bookMove: string; bestSan: string;
+  count: number; lost: number; avgLoss: number; drillId: string;
+  /** true: left the opening book here; false: already out of book, a plain mistake in the opening phase */
+  inBook: boolean;
+  /** SAN from the start up to (not including) the user's wrong move */
+  prefix: string[];
+  /** a clean line from move 1: the game's moves up to the user's first slip, the right move there, then book/engine */
+  practice: string[];
+  /** ply index in practice where the user first went wrong in this game */
+  focusPly: number;
+  /** ply index → what the user played there in this game, where it differs from the line */
+  yours: Record<number, { san: string; cls: MoveClass }>;
+  /** an earlier, smaller slip in the same game (the line is fixed from there) */
+  slip?: { moveNumber: number; played: string; best: string; cls: MoveClass };
+}
+
+export interface MainOpening { family: string; color: Color; games: number; scorePct: number; root: string[]; theirs?: boolean }
+
+export interface GameStat { mistakes: number; blunders: number; opening: string }
+
 export interface BlunderRate { games: number; gamesWithBlunder: number; pctGames: number; userMoves: number; blunders: number; per100: number }
 
 export interface WeakLine {
@@ -31,7 +67,7 @@ export interface WeakLine {
 }
 
 export interface CoachReport {
-  version: 1; createdAt: number; site: Site; username: string; gameCount: number;
+  version: 9; createdAt: number; site: Site; username: string; gameCount: number;
   openings: OpeningReport;
   hero: RepeatedMistake | null;
   top3: TrainItem[];
@@ -39,6 +75,13 @@ export interface CoachReport {
   repeated: RepeatedMistake[];
   weakLines: WeakLine[];
   drills: Record<string, Drill>;
+  /** mistakes after the opening (moves 11-15): extra, shown after the opening work */
+  later: LaterMistake[];
+  /** opening theory mistakes, most costly first (shown first) */
+  openingLeaks: OpeningLeak[];
+  /** the openings the user plays most, per colour, with the moves that start them */
+  mainOpenings: MainOpening[];
+  gameStats: Record<string, GameStat>;
   engine: { nps: number; passA: number; passB: number; seconds: number };
 }
 
@@ -56,9 +99,11 @@ export function buildCoachReport(
   const recency = (t: number) => (newest - t <= 30 * 86400_000 ? 1 : 0.5);
 
   // drills + repeated mistakes: group flagged moves by position + move played
-  const flagged = verdicts.filter(v => CLASS_RANK[v.cls] >= 1);
+  const opening = verdicts.filter(v => v.moveNumber <= OPENING_MOVES);
+  const allFlagged = verdicts.filter(v => CLASS_RANK[v.cls] >= 1);
+  const flagged = allFlagged.filter(v => v.moveNumber <= OPENING_MOVES);
   const groups = new Map<string, MoveVerdict[]>();
-  for (const v of flagged) {
+  for (const v of allFlagged) {
     const k = `${v.keyBefore}|${v.uci}`;
     groups.set(k, [...(groups.get(k) ?? []), v]);
   }
@@ -75,6 +120,7 @@ export function buildCoachReport(
 
   const repeated: RepeatedMistake[] = [];
   for (const [k, vs] of groups) {
+    if (vs[0].moveNumber > OPENING_MOVES) continue;
     const gameIds = [...new Set(vs.map(v => v.gameId))];
     const worst = vs.reduce((a, b) => (CLASS_RANK[b.cls] > CLASS_RANK[a.cls] ? b : a));
     const min = CLASS_RANK[worst.cls] >= 2 ? 2 : 3;
@@ -88,18 +134,18 @@ export function buildCoachReport(
   }
   repeated.sort((a, b) => b.count * b.avgLoss - a.count * a.avgLoss || b.lastTime - a.lastTime);
 
-  // blunder rate in the first 15 moves
-  const gamesWithBlunder = new Set(verdicts.filter(v => v.cls === 'blunder').map(v => v.gameId)).size;
-  const blunders = verdicts.filter(v => v.cls === 'blunder').length;
+  // blunder rate in the opening (first OPENING_MOVES moves)
+  const gamesWithBlunder = new Set(opening.filter(v => v.cls === 'blunder').map(v => v.gameId)).size;
+  const blunders = opening.filter(v => v.cls === 'blunder').length;
   const blunder: BlunderRate = {
     games: games.length, gamesWithBlunder, pctGames: games.length ? r1((gamesWithBlunder / games.length) * 100) : 0,
-    userMoves: verdicts.length, blunders, per100: verdicts.length ? r1((blunders / verdicts.length) * 100) : 0,
+    userMoves: opening.length, blunders, per100: opening.length ? r1((blunders / opening.length) * 100) : 0,
   };
 
   // openings + weak lines with their deviation point (most common first mistake in those games)
   const openings = buildReport(games);
   const firstMistake = new Map<string, MoveVerdict>();
-  for (const v of verdicts) if (CLASS_RANK[v.cls] >= 2 && !firstMistake.has(v.gameId)) firstMistake.set(v.gameId, v);
+  for (const v of opening) if (CLASS_RANK[v.cls] >= 2 && !firstMistake.has(v.gameId)) firstMistake.set(v.gameId, v);
   const weakSrc = openings.weakest.filter(w => w.scorePct <= 50);
   // a variation that covers exactly the same games as its opening adds nothing
   const weakDedup = weakSrc.filter(w => !weakSrc.some(o => o !== w && o.color === w.color && w.name.startsWith(`${o.name}:`) && o.games === w.games));
@@ -169,8 +215,108 @@ export function buildCoachReport(
     return { drillId: d.id, color: v.color, san: v.san, bestSan: v.bestSan, count: 1, lost: byId.get(v.gameId)?.outcome === 'loss' ? 1 : 0, avgLoss: v.loss, cls: v.cls, opening: d.opening, moveNumber: v.moveNumber, lastTime: v.endTime };
   })();
 
+  // opening theory leaks: left the book and lost something (or did it in 2+ games)
+  const famStat = new Map<string, { games: number; score: number }>();
+  for (const color of ['white', 'black'] as Color[]) for (const o of openings.byColor[color].openings) famStat.set(`${color}|${o.name}`, { games: o.games, score: o.scorePct });
+  const devGroups = new Map<string, MoveVerdict[]>();
+  // a book departure, or any real mistake in the first moves (most club mistakes come after the book ends)
+  // also clear inaccuracies in the first moves (checked by the deep pass): that is where the opening goes wrong
+  const early = (v: MoveVerdict) => v.moveNumber <= LEAD_MOVES && !v.book && v.deep === true && v.loss >= 12;
+  for (const v of opening) if (v.bookMove || CLASS_RANK[v.cls] >= 2 || early(v)) { const k = `${v.keyBefore}|${v.uci}`; devGroups.set(k, [...(devGroups.get(k) ?? []), v]); }
+  const openingLeaks: OpeningLeak[] = [];
+  for (const [k, vs] of devGroups) {
+    const gameIds = [...new Set(vs.map(v => v.gameId))];
+    // judge by the deep (second pass) result when there is one; the quick pass is too noisy to accuse a move
+    const deep = vs.filter(v => v.deep);
+    const avgLoss = r1(avg((deep.length ? deep : vs).map(v => v.loss)));
+    if (!(avgLoss >= 10 || (gameIds.length >= 2 && avgLoss >= 6))) continue;
+    const v0 = vs.reduce((a, b) => (b.deep && !a.deep ? b : a), vs[0]);
+    const g = byId.get(v0.gameId)!;
+    const prefix = g.moves.slice(0, v0.ply - 1);
+    // where to fix: the first of the user's moves in this game that was not book and not (nearly) the best,
+    // so the line to learn is clean from move 1, not the user's own moves with only the last one fixed
+    const mine = verdicts.filter(v => v.gameId === v0.gameId && v.ply < v0.ply).sort((a, b) => a.ply - b.ply);
+    const slipV = mine.find(v => !v.book && v.loss >= 6 && v.bestSan && v.bestSan !== v.san);
+    const fixV = slipV ?? v0;
+    const inBook = !!v0.bookMove;
+    const pick = (v: MoveVerdict) => {
+      const known = v.bookMove ? (bookMoves(v.keyBefore) ?? [v.bookMove]) : [v.bestSan];
+      const acceptedSan = new Set(v.accepted.map(u => uciLineToSan(v.fenBefore, [u])[0]));
+      return known.find(m => m === v.bestSan) ?? known.find(m => acceptedSan.has(m)) ?? known[0];
+    };
+    const bookMove = pick(v0);
+    const fixMove = fixV === v0 ? bookMove : pick(fixV);
+    const practice = [...g.moves.slice(0, fixV.ply - 1), fixMove];
+    const c = new Chess();
+    try {
+      for (const m of practice) c.move(m);
+      // then the engine's line when it starts with this move, else the book, up to move 10
+      const pvSan = fixMove === fixV.bestSan ? uciLineToSan(fixV.fenBefore, fixV.pv).slice(1) : [];
+      for (const m of pvSan) { if (practice.length >= 20) break; practice.push(c.move(m).san); }
+      while (practice.length < Math.min(20, fixV.ply + 6)) { const nx = bookMoves(positionKey(c.fen()))?.[0]; if (!nx) break; practice.push(c.move(nx).san); }
+    } catch { /* keep what we have */ }
+    // what the user played in this game, move by move, where it differs from the line (same position only)
+    const yours: Record<number, { san: string; cls: MoveClass }> = {};
+    for (const v of [...mine, v0]) if (v.ply - 1 < practice.length && v.ply <= fixV.ply && practice[v.ply - 1] !== v.san) yours[v.ply - 1] = { san: v.san, cls: v.cls };
+    const slip = slipV ? { moveNumber: slipV.moveNumber, played: slipV.san, best: fixMove, cls: slipV.cls } : undefined;
+    const famCount = new Map<string, number>();
+    for (const v of vs) { const f = openingOf.get(v.gameId)!; famCount.set(f, (famCount.get(f) ?? 0) + 1); }
+    const family = [...famCount.entries()].sort((a, b) => b[1] - a[1])[0][0];
+    const fs = famStat.get(`${v0.color}|${family}`) ?? { games: gameIds.length, score: 0 };
+    const d = makeDrill(k, groups.get(k) ?? vs);
+    openingLeaks.push({
+      family, color: v0.color, familyGames: fs.games, familyScore: fs.score, moveNumber: v0.moveNumber, played: v0.san,
+      bookMove, bestSan: d.bestSan, count: gameIds.length,
+      lost: gameIds.filter(id => byId.get(id)?.outcome === 'loss').length, avgLoss, drillId: d.id, inBook, prefix, practice, focusPly: fixV.ply - 1, yours, slip,
+    });
+  }
+  openingLeaks.sort((a, b) => b.count * b.avgLoss - a.count * a.avgLoss || a.moveNumber - b.moveNumber);
+  // the first one shown: in the opening that costs the user most (played often, and the opening moves lose there),
+  // a mistake in the real opening moves (up to LEAD_MOVES) when there is one
+  const pain = new Map<string, number>();
+  for (const v of opening) if (!v.book && v.loss >= 10) { const k = `${v.color}|${openingOf.get(v.gameId)}`; pain.set(k, (pain.get(k) ?? 0) + Math.min(v.loss, 50)); }
+  const worstFam = [...pain.entries()].sort((a, b) => b[1] - a[1])[0]?.[0];
+  const inFam = openingLeaks.filter(l => `${l.color}|${l.family}` === worstFam);
+  const lead = inFam.filter(l => l.moveNumber <= LEAD_MOVES)[0] ?? inFam[0];
+  if (lead) openingLeaks.splice(0, openingLeaks.length, lead, ...openingLeaks.filter(l => l !== lead));
+
+  // extra: worst mistakes after the opening, one per position
+  const later: LaterMistake[] = [];
+  const seenLater = new Set<string>();
+  for (const v of allFlagged.filter(x => x.moveNumber > OPENING_MOVES && CLASS_RANK[x.cls] >= 2).sort((a, b) => b.loss - a.loss)) {
+    const id = `${v.keyBefore}|${v.uci}`;
+    if (seenLater.has(id)) continue;
+    seenLater.add(id);
+    const d = makeDrill(id, groups.get(id) ?? [v]);
+    later.push({ drillId: d.id, color: v.color, san: v.san, bestSan: v.bestSan, moveNumber: v.moveNumber, opening: d.opening, loss: v.loss, gameId: v.gameId });
+    if (later.length >= 5) break;
+  }
+
+  // main openings: up to 3 per colour with 2+ games, and the moves that start each
+  const mainOpenings: MainOpening[] = [];
+  for (const color of ['white', 'black'] as Color[]) {
+    for (const o of openings.byColor[color].openings.filter(x => x.games >= 2).slice(0, 3)) {
+      const roots = new Map<string, number>();
+      for (const id of o.gameIds) {
+        const g = byId.get(id);
+        const r = g && familyRoot(g.moves, o.name);
+        if (r) roots.set(r.join(' '), (roots.get(r.join(' ')) ?? 0) + 1);
+      }
+      const top = [...roots.entries()].sort((a, b) => b[1] - a[1] || a[0].length - b[0].length)[0];
+      if (top) mainOpenings.push({ family: o.name, color, games: o.games, scorePct: o.scorePct, root: top[0].split(' '), ...(o.theirs ? { theirs: true } : {}) });
+    }
+  }
+
+  const gameStats: Record<string, GameStat> = {};
+  for (const g of games) gameStats[g.id] = { mistakes: 0, blunders: 0, opening: openingOf.get(g.id) ?? '' };
+  for (const v of flagged) {
+    const s = gameStats[v.gameId];
+    if (!s) continue;
+    if (v.cls === 'blunder') s.blunders++; else if (v.cls === 'mistake') s.mistakes++;
+  }
+
   return {
-    version: 1, createdAt: now, site: meta.site, username: meta.username, gameCount: games.length,
-    openings, hero, top3, blunder, repeated: repeated.slice(0, 10), weakLines, drills, engine: meta.engine,
+    version: 9, createdAt: now, site: meta.site, username: meta.username, gameCount: games.length,
+    openings, hero, top3, blunder, repeated: repeated.slice(0, 10), weakLines, drills, later, openingLeaks: openingLeaks.slice(0, 5), mainOpenings, gameStats, engine: meta.engine,
   };
 }
