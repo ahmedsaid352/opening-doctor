@@ -20,6 +20,7 @@ import { workerPort } from '../engine/workerPort';
 import { fetchGames } from '../fetch';
 import { positionKey } from '../games/position';
 import { FetchError, type Color, type GameRecord, type Site, type TimeClass } from '../games/types';
+import { sanSound, setSoundOn, soundOn } from './sound';
 import { freeReviewLeft, initAds, maybeInterstitialOnAnalyze, privacyOptionsAvailable, setBanner, showPrivacyOptions, showRewarded, useFreeReview } from '../platform/ads';
 import { listenLichessLogin, startLichessLogin } from '../platform/lichessLogin';
 import { httpGet, isNative } from '../platform/native';
@@ -203,12 +204,17 @@ function moveCard(m: ReviewedMove, opts: { tryHere?: boolean } = {}): string {
 }
 
 /** Judges one move with the live engine, the same way a game review does. */
+const JUDGE_MS = 12_000;
 async function judgeAt(fenBefore: string, uci: string): Promise<ReviewedMove | null> {
   const c = new Chess(fenBefore);
   let mv;
   try { mv = c.move({ from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: (uci[4] as never) || 'q' }); } catch { return null; }
-  const pre = await liveEval(fenBefore, 'deep', 2);
-  const post = await liveEval(c.fen(), 'deep', 1);
+  // both positions at once (the pool has several engines), and never longer than JUDGE_MS
+  const both = Promise.all([liveEval(fenBefore, 'deep', 2), liveEval(c.fen(), 'deep', 1)]);
+  const timeout = new Promise<null>(r => setTimeout(() => r(null), JUDGE_MS));
+  const got = await Promise.race([both, timeout]);
+  if (!got) return null;
+  const [pre, post] = got;
   const [, side, , , , full] = fenBefore.split(' ');
   const ply = (Number(full) - 1) * 2 + (side === 'w' ? 1 : 2);
   return judgeMove(fenBefore, mv, pre, post, { ply, book: isBookMove(positionKey(fenBefore), mv.san), prevCls: null });
@@ -639,25 +645,34 @@ function renderDrill() {
     render();
   }
 
+  /** Puts the position back after a wrong try, with the arrow and hint it had before. */
+  function restore(fen: string) {
+    board.setFen(fen);
+    board.clearDecor();
+    if (s.step === 0) board.setArrows([{ from: d.playedUci.slice(0, 2), to: d.playedUci.slice(2, 4), color: 'played' }]);
+    if (hintLevel) hint(hintLevel);
+  }
+
   async function onMove(uci: string) {
     if (checking || s.status !== 'playing') return;
     let judged: ReviewedMove | null = null;
-    const san = uciToSan(board.fen, uci) ?? uci;
+    const fenBefore = board.fen;
+    const san = uciToSan(fenBefore, uci) ?? uci;
     const exp = expected();
-    if (exp && uci !== exp && !(s.step === 0 && d.accepted.includes(uci))) {
-      // not the engine's line: ask the engine whether it is just as good before calling it wrong
+    const offLine = !!exp && uci !== exp && !(s.step === 0 && d.accepted.includes(uci));
+    if (offLine) {
+      // not the engine's line: show the move at once, then ask the engine whether it is just as good
       checking = true;
       board.locked = true;
+      board.clearDecor();
+      board.play(uci);
       msg.insertAdjacentHTML('beforeend', `<p class="thinking">${esc(T.thinking)}</p>`);
-      const fenBefore = board.fen;
       try { judged = await judgeAt(fenBefore, uci); } catch { judged = null; /* no engine: judge by the line only */ }
       if (my !== epoch) return;
       checking = false;
-      board.locked = false;
       msg.querySelector('.thinking')?.remove();
       if (judged && GOODISH.includes(judged.cls)) {
-        board.play(uci);
-        board.clearDecor();
+        board.locked = false;
         board.setMarks([[uci.slice(2, 4), 'good']]);
         board.setBadge({ sq: uci.slice(2, 4), cls: judged.cls, label: CLASS_SYMBOL[judged.cls] });
         board.setInteractive(false);
@@ -667,10 +682,9 @@ function renderDrill() {
         return;
       }
     }
-    const fenNow = board.fen;
     const res = checkMove(s, uci);
     if (res.ok) {
-      const cls = lineCls(fenNow, san);
+      const cls = lineCls(fenBefore, san);
       board.play(uci);
       board.clearDecor();
       board.setMarks([[uci.slice(2, 4), 'good']]);
@@ -693,12 +707,20 @@ function renderDrill() {
     }
     lastVerdict = '';
     navigator.vibrate?.(30);
-    // wrong: never a dead end. 2nd miss shows the piece, 3rd shows the move (it still has to be played)
-    if (s.misses >= 2) hint(s.misses >= 3 ? 2 : 1);
-    board.setMarks([...(hintLevel ? [[exp!.slice(0, 2), 'hint'] as [string, 'hint']] : []), [uci.slice(2, 4), 'bad']]);
-    const answer = res.answer ? `<p class="hint-msg">${esc(T.playTheAnswer(uciToSan(board.fen, res.answer) ?? res.answer))}</p>` : '';
+    // wrong: never a dead end. The move stays on the board for a moment with its mark, then it is taken back.
+    // 2nd miss shows the piece, 3rd shows the move (it still has to be played).
+    if (!offLine) { board.clearDecor(); board.play(uci); }
+    board.locked = true;
+    board.setMarks([[uci.slice(2, 4), 'bad']]);
     if (judged) board.setBadge({ sq: uci.slice(2, 4), cls: judged.cls, label: CLASS_SYMBOL[judged.cls] });
+    if (s.misses >= 2) hintLevel = Math.max(hintLevel, s.misses >= 3 ? 2 : 1);
+    const answer = res.answer ? `<p class="hint-msg">${esc(T.playTheAnswer(uciToSan(fenBefore, res.answer) ?? res.answer))}</p>` : '';
     showPlaying(`${judged ? verdictHtml(judged.cls, san, judged) : ''}<p class="wrong">${esc(T.wrongTry(san))} ${esc(T.tryAgain)}</p>${answer}`);
+    setTimeout(() => {
+      if (my !== epoch || s.status !== 'playing') return;
+      restore(fenBefore);
+      board.locked = false;
+    }, 1100);
   }
 
   showPlaying();
@@ -1023,8 +1045,10 @@ function renderReview() {
     on('[data-act="try-here"]', () => startTry(m.fenBefore));
   };
   const step = (k: string) => {
+    const was = reviewPly;
     reviewPly = k === 'first' ? 0 : k === 'last' ? rv.moves.length : Math.max(0, Math.min(rv.moves.length, reviewPly + (k === 'next' ? 1 : -1)));
     show();
+    if (reviewPly === was + 1) sanSound(rv.moves[was].san, rv.moves[was].cls);
   };
   root.querySelectorAll<HTMLElement>('[data-step]').forEach(b => (b.onclick = () => step(b.dataset.step!)));
   root.querySelectorAll<HTMLElement>('[data-ply]').forEach(b => (b.onclick = () => { reviewPly = Number(b.dataset.ply); show(); }));
@@ -1343,7 +1367,12 @@ function renderLine() {
       bar.innerHTML = `
         <button class="ghost-btn" data-k="-1" aria-label="${esc(T.prev)}" ${idx === 0 ? 'disabled' : ''}><svg viewBox="0 0 24 24" class="flip"><path d="M15 5l-7 7 7 7"/></svg></button>
         ${end && course ? nextBtn() : `<button class="primary" data-k="1" ${end ? 'disabled' : ''}>${esc(T.nextMove)}</button>`}`;
-      root.querySelectorAll<HTMLElement>('[data-k]').forEach(b => (b.onclick = () => { idx = Math.max(0, Math.min(ucis.length, idx + Number(b.dataset.k))); show(); }));
+      root.querySelectorAll<HTMLElement>('[data-k]').forEach(b => (b.onclick = () => {
+        const was = idx;
+        idx = Math.max(0, Math.min(ucis.length, idx + Number(b.dataset.k)));
+        show();
+        if (idx === was + 1) sanSound(moves[was]);
+      }));
       on('[data-act="next-task"]', goNext);
       on('[data-act="alt"]', () => { if (alt) { lineReturn.push({ ...sel, tasks: sel.tasks.map((x, j) => (j === sel.idx ? { ...x, start: idx } : x)) }); openPunish(alt, 'practice', true); } });
       on('[data-act="to-practice"]', () => { lineSel = { ...sel, tasks: [{ ...task, mode: 'practice', kind: 'full' }], idx: 0 }; render(); });
@@ -1660,6 +1689,7 @@ async function renderSettings() {
       <select id="lang"><option value="en" ${getLang() === 'en' ? 'selected' : ''}>English</option><option value="ar" ${getLang() === 'ar' ? 'selected' : ''}>العربية</option></select></label>
     <fieldset class="field"><legend>${esc(T.theme)}</legend>
       <div class="seg" role="radiogroup">${(['auto', 'light', 'dark'] as const).map(v => `<label><input type="radio" name="theme" value="${v}" ${themeMode === v ? 'checked' : ''}><span>${esc(T[`theme_${v}`])}</span></label>`).join('')}</div></fieldset>
+    <label class="toggle"><input type="checkbox" id="sound" ${soundOn() ? 'checked' : ''}><span>${esc(T.sounds)}</span></label>
     ${privacy ? `<button class="ghost-btn wide" data-act="privacy">${esc(T.privacy)}</button>` : ''}
     <button class="ghost-btn wide" data-act="about">${esc(T.about)}</button>
     <a class="ghost-btn wide" href="${esc(PRIVACY_URL)}" target="_blank" rel="noopener">${esc(T.privacy)} (web)</a>
@@ -1669,13 +1699,17 @@ async function renderSettings() {
   bindCommon();
   ($('#lang') as HTMLSelectElement).onchange = e => {
     const l = (e.target as HTMLSelectElement).value as Lang;
-    setLang(l); void save(KEYS.settings, { lang: l, theme: themeMode }); render();
+    setLang(l); void save(KEYS.settings, { lang: l, theme: themeMode, sound: soundOn() }); render();
   };
   root.querySelectorAll<HTMLInputElement>('input[name="theme"]').forEach(r => (r.onchange = () => {
     themeMode = r.value as ThemeMode;
     applyTheme();
-    void save(KEYS.settings, { lang: getLang(), theme: themeMode });
+    void save(KEYS.settings, { lang: getLang(), theme: themeMode, sound: soundOn() });
   }));
+  ($('#sound') as HTMLInputElement).onchange = e => {
+    setSoundOn((e.target as HTMLInputElement).checked);
+    void save(KEYS.settings, { lang: getLang(), theme: themeMode, sound: soundOn() });
+  };
   $('[data-act="privacy"]')?.addEventListener('click', () => void showPrivacyOptions());
   on('[data-act="about"]', () => go('about'));
   on('[data-act="reset"]', async () => {
@@ -1726,8 +1760,9 @@ darkQuery?.addEventListener?.('change', () => { if (themeMode === 'auto') applyT
 
 // ---------- start ----------
 export async function start() {
-  const settings = await load<{ lang?: Lang; theme?: ThemeMode }>(KEYS.settings, {});
+  const settings = await load<{ lang?: Lang; theme?: ThemeMode; sound?: boolean }>(KEYS.settings, {});
   themeMode = settings.theme ?? 'auto';
+  setSoundOn(settings.sound ?? true);
   applyTheme();
   // links from the site's opening pages: /?lang=ar&open=carokann opens that opening in that language
   const qs = new URLSearchParams(location.search);

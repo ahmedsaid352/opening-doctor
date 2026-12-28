@@ -1,5 +1,6 @@
 // Chess board: tap-to-move and drag, legal-move dots, arrows, square highlights and move badges.
 // Never mirrors in right-to-left layouts.
+import { sound } from './sound';
 import { Chess, type PieceSymbol, type Square } from 'chess.js';
 
 export type ArrowColor = 'best' | 'played' | 'line';
@@ -62,7 +63,7 @@ export class Board {
   setFen(fen: string) { this.chess.load(fen); this.selected = null; this.lastMove = null; this.render(); }
   setArrows(a: Arrow[]) { this.arrows = a; this.renderArrows(); }
   setMarks(m: [string, MarkKind][]) { this.marks = new Map(m); this.render(); }
-  setBadge(b: Badge | null) { this.badge = b; this.render(); }
+  setBadge(b: Badge | null) { this.badge = b; if (b?.cls === 'brilliant') sound('brilliant'); this.render(); }
   clearDecor() { this.arrows = []; this.marks.clear(); this.badge = null; this.render(); }
 
   /** Plays a UCI move on the board (no check of whose turn). Returns SAN or null. */
@@ -72,6 +73,7 @@ export class Board {
       this.lastMove = [m.from, m.to];
       this.selected = null;
       this.render();
+      sound(this.chess.isCheckmate() ? 'mate' : this.chess.inCheck() ? 'check' : m.captured ? 'capture' : 'move');
       return m.san;
     } catch { return null; }
   }
