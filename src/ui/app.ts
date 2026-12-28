@@ -21,6 +21,7 @@ import { fetchGames } from '../fetch';
 import { positionKey } from '../games/position';
 import { FetchError, type Color, type GameRecord, type Site, type TimeClass } from '../games/types';
 import { sanSound, setSoundOn, soundOn } from './sound';
+import { keepAwake } from '../platform/awake';
 import { freeReviewLeft, initAds, maybeInterstitialOnAnalyze, privacyOptionsAvailable, setBanner, showPrivacyOptions, showRewarded, useFreeReview } from '../platform/ads';
 import { listenLichessLogin, startLichessLogin } from '../platform/lichessLogin';
 import { httpGet, isNative } from '../platform/native';
@@ -327,6 +328,7 @@ async function runAnalysis() {
   go('progress');
   // if the page is closed or reloaded now, the next start says so (the saved positions make the rerun quick)
   void save(KEYS.running, true);
+  void keepAwake(true);
   abort = new AbortController();
   const signal = abort.signal;
   await maybeInterstitialOnAnalyze();
@@ -385,6 +387,7 @@ async function runAnalysis() {
     render();
   } finally {
     void save(KEYS.running, false);
+    void keepAwake(false);
     for (const x of engines) x.e.close();
     abort = null;
   }
@@ -840,6 +843,8 @@ function startReviewJob(g: GameRecord): ReviewJob {
   if (old) return old;
   const job: ReviewJob = { done: 0, total: 0, started: Date.now(), p: Promise.resolve(null as never) };
   job.p = (async () => {
+    void keepAwake(true);
+    try {
     const nodes = await liveNodes();
     await warmPool();
     const res = await reviewGame(g, (f, n, m) => liveEvalNodes(f, n, m), nodes.passA, {
@@ -849,6 +854,7 @@ function startReviewJob(g: GameRecord): ReviewJob {
     reviews.set(g.id, res);
     saveReviews();
     return res;
+    } finally { void keepAwake(false); }
   })();
   job.p.then(() => { jobs.delete(g.id); savePending(); paintJob(g.id); readyToast(g); }, () => { jobs.delete(g.id); savePending(); paintJob(g.id); });
   jobs.set(g.id, job);
