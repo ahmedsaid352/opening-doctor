@@ -6,7 +6,11 @@ import { FetchError, type FetchOptions, type GameRecord, type TimeClass } from '
 import { matches } from './chesscom';
 import { APP_USER_AGENT, getWithRetry, type HttpGet } from './http';
 
-interface LiPlayer { user?: { name: string; id: string }; rating?: number }
+interface LiPlayer { user?: { name: string; id: string }; rating?: number; aiLevel?: number }
+
+/** Opponent names that are not a Lichess account; the UI shows them in the player's language. */
+export const ANONYMOUS = 'Anonymous';
+export const aiName = (level: number) => `Stockfish ${level}`;
 export interface LiGame {
   id: string; variant: string; speed: string; status: string; winner?: 'white' | 'black';
   lastMoveAt: number; createdAt: number; moves?: string; initialFen?: string;
@@ -31,7 +35,7 @@ export function parseLichessGame(g: LiGame, username: string): GameRecord | null
     id: g.id, site: 'lichess', url: `https://lichess.org/${g.id}`, userColor: color,
     outcome: !g.winner ? 'draw' : g.winner === color ? 'win' : 'loss',
     timeClass: SPEED[g.speed] ?? 'rapid', endTime: g.lastMoveAt ?? g.createdAt,
-    moves: g.moves.split(' '), opponent: them.user?.name ?? 'Anonymous',
+    moves: g.moves.split(' '), opponent: them.user?.name ?? (them.aiLevel ? aiName(them.aiLevel) : ANONYMOUS),
     userRating: g.players[color].rating, opponentRating: them.rating,
   };
 }

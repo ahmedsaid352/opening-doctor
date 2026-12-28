@@ -21,6 +21,7 @@ import { fetchGames } from '../fetch';
 import { positionKey } from '../games/position';
 import { FetchError, type Color, type GameRecord, type Site, type TimeClass } from '../games/types';
 import { sanSound, setSoundOn, soundOn } from './sound';
+import { ANONYMOUS } from '../fetch/lichess';
 import { keepAwake } from '../platform/awake';
 import { freeReviewLeft, initAds, maybeInterstitialOnAnalyze, privacyOptionsAvailable, setBanner, showPrivacyOptions, showRewarded, useFreeReview } from '../platform/ads';
 import { listenLichessLogin, startLichessLogin } from '../platform/lichessLogin';
@@ -421,12 +422,19 @@ function topItemText(it: CoachReport['top3'][number]): string {
 
 const resultLetter = (g: GameRecord) => t().resLetter[g.outcome];
 
+/** The opponent as shown: a guest or Lichess's computer in the player's language. */
+function oppName(g: GameRecord): string {
+  const T = t();
+  if (g.opponent === ANONYMOUS) return T.anonymous;
+  const ai = /^Stockfish (\d)$/.exec(g.opponent);
+  return ai ? T.computer(Number(ai[1])) : g.opponent;
+}
 function gameRow(g: GameRecord): string {
   const T = t(), st = report?.gameStats[g.id];
   const date = new Date(g.endTime).toLocaleDateString(getLang() === 'ar' ? 'ar-EG-u-nu-latn' : 'en-GB', { day: 'numeric', month: 'short' });
   return `<li><button class="game-row" data-game="${esc(g.id)}">
     <span class="res res-${g.outcome}" aria-label="${esc(T[g.outcome])}">${resultLetter(g)}</span>
-    <span class="gr-main"><b>${esc(T.vs(g.opponent))}${g.opponentRating ? ` ${ltr(`(${g.opponentRating})`)}` : ''}</b>
+    <span class="gr-main"><b>${esc(T.vs(oppName(g)))}${g.opponentRating ? ` ${ltr(`(${g.opponentRating})`)}` : ''}</b>
       <small>${[openingName(st?.opening || classify(g.moves)?.family || ''), g.userColor === 'white' ? T.white : T.black, date].filter(Boolean).map(x => `<bdi>${esc(x)}</bdi>`).join(' · ')}</small>
       ${st && st.mistakes + st.blunders ? `<small class="warn-text">${esc(T.openingErrors(st.mistakes, st.blunders))}</small>` : ''}
       <small class="gr-status"></small></span>
@@ -888,7 +896,7 @@ function readyToast(g: GameRecord) {
   if (stack[stack.length - 1] === 'review' && reviewId === g.id) return;
   const T = t();
   document.querySelector('.toast')?.remove();
-  document.body.insertAdjacentHTML('beforeend', `<div class="toast" role="status"><span>${esc(T.analysisReady(g.opponent))}</span><button class="ghost-btn" data-toast="open">${esc(T.open)}</button><button class="icon-btn" data-toast="x" aria-label="${esc(T.close)}">×</button></div>`);
+  document.body.insertAdjacentHTML('beforeend', `<div class="toast" role="status"><span>${esc(T.analysisReady(oppName(g)))}</span><button class="ghost-btn" data-toast="open">${esc(T.open)}</button><button class="icon-btn" data-toast="x" aria-label="${esc(T.close)}">×</button></div>`);
   const el = document.querySelector<HTMLElement>('.toast')!;
   const timer = setTimeout(() => el.remove(), 12000);
   el.querySelector<HTMLElement>('[data-toast="open"]')!.onclick = () => { clearTimeout(timer); el.remove(); void openReview(g.id); };
@@ -931,7 +939,7 @@ function renderReview() {
   const T = t();
   const g = allGames().find(x => x.id === reviewId);
   if (!g) { uiBack(); return; }
-  const title = `${esc(T.vs(g.opponent))}`;
+  const title = `${esc(T.vs(oppName(g)))}`;
   const rv = reviews.get(g.id);
   if (!rv) {
     root.innerHTML = `${topbar(title, true)}

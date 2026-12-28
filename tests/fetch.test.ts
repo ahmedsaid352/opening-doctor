@@ -72,6 +72,13 @@ describe('lichess', () => {
     expect(r.moves.slice(0, 4)).toEqual(['d4', 'd5', 'c4', 'c6']);
     expect(r.timeClass).toBe('blitz');
   });
+  it('names the computer and guests as opponents', () => {
+    const base = JSON.parse(liLine);
+    const vs = (them: object) => parseLichessGame({ ...base, players: { ...base.players, black: them } }, 'Lance5500')!.opponent;
+    expect(vs({ aiLevel: 3 })).toBe('Stockfish 3');
+    expect(vs({})).toBe('Anonymous');
+    expect(vs({ user: { name: 'Bob', id: 'bob' }, rating: 1500 })).toBe('Bob');
+  });
   it('builds the export URL with filters', () => {
     const u = new URL(lichessUrl('Me', { count: 100, timeClass: 'blitz', color: 'black' }));
     expect(u.searchParams.get('max')).toBe('100');
