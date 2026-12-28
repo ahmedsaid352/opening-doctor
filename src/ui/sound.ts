@@ -36,6 +36,34 @@ function knock(a: AudioContext, at: number, freq: number, gain: number, len = 0.
   src.start(at);
 }
 
+/** A wooden piece set on a wooden board: a short click that rings a few body resonances (modal synthesis). */
+function wood(a: AudioContext, at: number, base: number, gain: number, decay = 0.07, bright = 1) {
+  const n = Math.floor(a.sampleRate * 0.012);
+  const buf = a.createBuffer(1, n, a.sampleRate);
+  const data = buf.getChannelData(0);
+  for (let i = 0; i < n; i++) data[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / n, 2);
+  const src = a.createBufferSource();
+  src.buffer = buf;
+  const out = a.createGain();
+  out.gain.setValueAtTime(gain, at);
+  out.gain.exponentialRampToValueAtTime(0.0001, at + decay * 2.2);
+  out.connect(a.destination);
+  // body modes of a small block of wood: not harmonic, each with its own width
+  for (const [r, g, q] of [[1, 1, 18], [2.32, 0.55, 22], [3.9, 0.3 * bright, 26], [6.1, 0.18 * bright, 30]]) {
+    const f = a.createBiquadFilter();
+    f.type = 'bandpass'; f.frequency.value = base * r; f.Q.value = q;
+    const mg = a.createGain();
+    mg.gain.value = g * 6;
+    src.connect(f).connect(mg).connect(out);
+  }
+  const hp = a.createBiquadFilter();
+  hp.type = 'highpass'; hp.frequency.value = 2500;
+  const cg = a.createGain();
+  cg.gain.value = 0.35 * bright;
+  src.connect(hp).connect(cg).connect(out);
+  src.start(at);
+}
+
 /** A soft bell note. */
 function tone(a: AudioContext, at: number, freq: number, gain: number, len: number) {
   const o = a.createOscillator();
@@ -53,11 +81,12 @@ function playNow(kind: SoundKind) {
   if (!a) return;
   const t = a.currentTime + 0.005;
   switch (kind) {
-    case 'move': knock(a, t, 1500, 0.9); break;
+    // chosen by the owner in sound-picker.html: move E, capture A, check A, mate B, brilliant C
+    case 'move': wood(a, t, 520, 0.9, 0.07); break;
     case 'capture': knock(a, t, 1100, 1.0, 0.09); knock(a, t + 0.05, 1700, 0.6); break;
     case 'check': knock(a, t, 1500, 0.8); tone(a, t + 0.02, 880, 0.12, 0.25); break;
-    case 'mate': knock(a, t, 1200, 0.9); tone(a, t + 0.03, 523, 0.14, 0.5); tone(a, t + 0.18, 392, 0.14, 0.7); break;
-    case 'brilliant': [784, 988, 1319].forEach((f, i) => tone(a, t + i * 0.09, f, 0.13, 0.45)); break;
+    case 'mate': knock(a, t, 1200, 0.9); [659, 523, 392].forEach((f, i) => tone(a, t + 0.04 + i * 0.14, f, 0.13, 0.6)); break;
+    case 'brilliant': [523, 659, 784, 1047].forEach(f => tone(a, t, f, 0.08, 0.9)); break;
   }
 }
 
