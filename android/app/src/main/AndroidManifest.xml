@@ -32,7 +32,7 @@
 
         </activity>
 
-        <!-- AdMob app id: Google's TEST id until the real AdMob app exists (store/README.md) -->
+        <!-- AdMob app id of "Opening Doctor" -->
         <meta-data
             android:name="com.google.android.gms.ads.APPLICATION_ID"
             android:value="@string/admob_app_id" />

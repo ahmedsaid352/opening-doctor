@@ -8,13 +8,12 @@ Build files (made on 2026-12-26):
 
 Before uploading to Play, replace placeholders and rebuild:
 1. src/config.ts: SUPPORT_EMAIL, SOURCE_URL (your public GitHub repo), PRIVACY_URL.
-2. AdMob: create the app in AdMob, then put the real ids in
-   - android/app/src/main/res/values/strings.xml → admob_app_id
-   - src/platform/ads.ts → AD_IDS (banner, interstitial) and set initializeForTesting to false.
+2. AdMob: done. Real ids are in android/app/src/main/res/values/strings.xml (admob_app_id) and
+   src/platform/ads.ts (AD_IDS). Build a phone test APK with VITE_TEST_ADS=1 so it shows Google's test ads.
    Never click your own live ads.
-3. docs/app-ads.txt: your publisher id; host it at the root of your GitHub Pages user site.
+3. app-ads.txt: public/app-ads.txt, served at https://openingdoctor.com/app-ads.txt (the website in the Play listing).
 4. Publish the source: push this repo to GitHub (GPL-3.0 requires the source of every released version; tag v1.0.0).
-5. Host docs/privacy.html on GitHub Pages and use its URL in Play Console.
+5. Privacy policy URL for Play Console: https://openingdoctor.com/privacy
 Rebuild: npm run build && npx cap sync android && cd android && ./gradlew bundleRelease
 
 Play Console:

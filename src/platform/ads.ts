@@ -1,4 +1,4 @@
-// AdMob (Android only; the web build has no ads). TEST ids until the owner has real ones.
+// AdMob (Android only; the web build has no ads).
 // Rules (council): consent first; no interstitial on the first analysis; then at most one per run, at least
 // 10 minutes apart, shown right after tapping Analyze; a light banner on report screens only, never on boards;
 // no app-open ads. Ad failures never block anything.
@@ -6,12 +6,20 @@ import { AdMob, AdmobConsentStatus, BannerAdPosition, BannerAdSize, MaxAdContent
 import { isNative } from './native';
 import { KEYS, load, save } from './storage';
 
-export const AD_IDS = {
-  // Google's official test units. Replace with the real ones from AdMob before release (see store/README).
-  banner: 'ca-app-pub-3940256099942544/6300978111',
-  interstitial: 'ca-app-pub-3940256099942544/1033173712',
-  rewarded: 'ca-app-pub-3940256099942544/5224354917',
-};
+// Real units of the "Opening Doctor" app in AdMob. A build made with VITE_TEST_ADS=1 uses Google's
+// official test units instead: use it for any APK installed on your own phone (never tap your own live ads).
+const TEST_ADS = import.meta.env.VITE_TEST_ADS === '1';
+export const AD_IDS = TEST_ADS
+  ? {
+      banner: 'ca-app-pub-3940256099942544/6300978111',
+      interstitial: 'ca-app-pub-3940256099942544/1033173712',
+      rewarded: 'ca-app-pub-3940256099942544/5224354917',
+    }
+  : {
+      banner: 'ca-app-pub-9939843540754952/9775169114',
+      interstitial: 'ca-app-pub-9939843540754952/9553330344',
+      rewarded: 'ca-app-pub-9939843540754952/6871326687',
+    };
 const MIN_GAP_MS = 10 * 60_000;
 
 interface AdState { analyses: number; lastInterstitial: number; freeReviewUsed?: boolean }
@@ -21,7 +29,7 @@ let bannerShown = false;
 export async function initAds(): Promise<void> {
   if (!isNative()) return;
   try {
-    await AdMob.initialize({ initializeForTesting: true, tagForChildDirectedTreatment: false, tagForUnderAgeOfConsent: false, maxAdContentRating: MaxAdContentRating.ParentalGuidance });
+    await AdMob.initialize({ initializeForTesting: TEST_ADS, tagForChildDirectedTreatment: false, tagForUnderAgeOfConsent: false, maxAdContentRating: MaxAdContentRating.ParentalGuidance });
     const info = await AdMob.requestConsentInfo();
     if (info.isConsentFormAvailable && info.status === AdmobConsentStatus.REQUIRED) await AdMob.showConsentForm();
     ready = true;
