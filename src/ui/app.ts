@@ -46,6 +46,13 @@ const AR_NAMES: Record<string, string> = {
   'Center Game': 'افتتاح المركز', 'Ponziani Opening': 'افتتاح بونزياني', "King's Gambit": 'جامبيت الملك', 'Nimzo-Indian Defense': 'الدفاع النمزو هندي',
   "Queen's Indian Defense": 'دفاع الوزير الهندي', 'Grünfeld Defense': 'دفاع جرونفيلد', 'Benoni Defense': 'دفاع بينوني', 'Owen Defense': 'دفاع أوين',
   'Zukertort Opening': 'افتتاح زوكرتورت', 'Réti Opening': 'افتتاح ريتي', 'Bird Opening': 'افتتاح بيرد', 'Nimzo-Larsen Attack': 'هجوم نمزو لارسن',
+  'Trompowsky Attack': 'هجوم ترومبوفسكي', 'Sodium Attack': 'هجوم الصوديوم', 'St. George Defense': 'دفاع سانت جورج', 'Amar Opening': 'افتتاح أمار',
+  'Horwitz Defense': 'دفاع هورفيتز', 'Australian Defense': 'الدفاع الأسترالي', 'Van Geet Opening': 'افتتاح فان جيت', 'Van\'t Kruijs Opening': 'افتتاح فانت كرويس',
+  'Hungarian Opening': 'الافتتاح المجري', 'Polish Opening': 'الافتتاح البولندي', 'Grob Opening': 'افتتاح جروب', 'Mieses Opening': 'افتتاح ميسيس',
+  'Ware Defense': 'دفاع وير', 'Borg Defense': 'دفاع بورج', 'Rat Defense': 'دفاع الفار', 'Elephant Gambit': 'جامبيت الفيل', 'Latvian Gambit': 'الجامبيت اللاتفي',
+  'Danish Gambit': 'الجامبيت الدنماركي', 'Englund Gambit': 'جامبيت إنجلوند', 'Blackmar-Diemer Gambit': 'جامبيت بلاكمار ديمر', 'Rapport-Jobava System': 'نظام جوبافا',
+  'Nimzowitsch Defense': 'دفاع نمزوفيتش', 'Old Indian Defense': 'الدفاع الهندي القديم', 'Bogo-Indian Defense': 'الدفاع البوجو هندي', 'Catalan Opening': 'الافتتاح الكتالوني',
+  'Benko Gambit': 'جامبيت بنكو', 'Torre Attack': 'هجوم توري', 'Colle System': 'نظام كولي', 'Vienna Game': 'افتتاح فيينا', 'Petrov\'s Defense': 'دفاع بتروف',
 };
 const openingName = (name: string) => {
   if (getLang() !== 'ar' || !name) return name;
@@ -138,7 +145,7 @@ const topbar = (title: string, withBack: boolean, extra = '') => `
     ${extra}
   </header>`;
 
-const gear = () => `<button class="icon-btn" data-act="settings" aria-label="${esc(t().settings)}"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.8v2.6M12 18.6v2.6M2.8 12h2.6M18.6 12h2.6M5.5 5.5l1.8 1.8M16.7 16.7l1.8 1.8M5.5 18.5l1.8-1.8M16.7 7.3l1.8-1.8"/></svg></button>`;
+const gear = () => `<button class="icon-btn" data-act="settings" aria-label="${esc(t().settings)}"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button>`;
 
 /** A small action button with an icon (used instead of bare text links). */
 const ICONS = {
@@ -160,6 +167,11 @@ function bindCommon() {
   root.querySelectorAll<HTMLElement>('[data-act="library"]').forEach(b => (b.onclick = () => go('library')));
   root.querySelectorAll<HTMLElement>('[data-act="back"]').forEach(b => (b.onclick = () => uiBack()));
   root.querySelectorAll<HTMLElement>('[data-act="settings"]').forEach(b => (b.onclick = () => go('settings')));
+  // the browser's own "Please fill out this field" is in the browser's language, not the app's
+  root.querySelectorAll<HTMLInputElement>('input[required]').forEach(i => {
+    i.addEventListener('invalid', () => i.setCustomValidity(t().usernameNeeded));
+    i.addEventListener('input', () => i.setCustomValidity(''));
+  });
 }
 
 const $ = <T extends HTMLElement = HTMLElement>(sel: string) => root.querySelector<T>(sel);
@@ -409,7 +421,7 @@ function openingTable(color: Color) {
       <td>${ltr(o.games)}</td><td>${ltr(o.winPct + '%')}</td><td>${ltr(o.drawPct + '%')}</td><td>${ltr(o.lossPct + '%')}</td>
     </tr>`).join('');
   return `<section class="block"><h3>${esc(color === 'white' ? T.asWhite : T.asBlack)} <span class="count">${ltr(c.overall.games)}</span></h3>
-    <div class="table-wrap"><table><thead><tr><th>${esc(T.opening)}</th><th>${esc(T.gamesShort)}</th><th>${esc(T.win)}</th><th>${esc(T.draw)}</th><th>${esc(T.loss)}</th></tr></thead><tbody>${rows}</tbody></table></div></section>`;
+    <div class="table-wrap"><table><thead><tr><th>${esc(T.opening)}</th><th>${esc(T.gamesShort)}</th><th>${esc(T.win)}</th><th>${esc(T.draw)}</th><th>${esc(T.loss)}</th></tr></thead><tbody>${rows}</tbody></table></div><p class="fine">${esc(T.scoreNote)}</p></section>`;
 }
 
 function topItemText(it: CoachReport['top3'][number]): string {
@@ -433,7 +445,7 @@ function gameRow(g: GameRecord): string {
   const T = t(), st = report?.gameStats[g.id];
   const date = new Date(g.endTime).toLocaleDateString(getLang() === 'ar' ? 'ar-EG-u-nu-latn' : 'en-GB', { day: 'numeric', month: 'short' });
   return `<li><button class="game-row" data-game="${esc(g.id)}">
-    <span class="res res-${g.outcome}" aria-label="${esc(T[g.outcome])}">${resultLetter(g)}</span>
+    <span class="res res-${g.outcome}" aria-label="${esc(T[g.outcome])}" title="${esc(T[g.outcome])}">${resultLetter(g)}</span>
     <span class="gr-main"><b>${esc(T.vs(oppName(g)))}${g.opponentRating ? ` ${ltr(`(${g.opponentRating})`)}` : ''}</b>
       <small>${[openingName(st?.opening || classify(g.moves)?.family || ''), g.userColor === 'white' ? T.white : T.black, date].filter(Boolean).map(x => `<bdi>${esc(x)}</bdi>`).join(' · ')}</small>
       ${st && st.mistakes + st.blunders ? `<small class="warn-text">${esc(T.openingErrors(st.mistakes, st.blunders))}</small>` : ''}
@@ -455,7 +467,7 @@ function renderReport() {
       <h2>${esc(leak ? T.tacticTitle : T.heroTitle)}</h2>
       <p class="opening-name">${nm(hero.opening)}</p>
       <div class="hero-board" id="hero-board"></div>
-      <p class="hero-line">${esc(T.heroBody(r.hero.count, r.hero.lost, r.hero.san, r.hero.moveNumber))}</p>
+      <p class="hero-line">${rich(T.heroBody(r.hero.count, r.hero.lost, r.hero.san, r.hero.moveNumber))}</p>
       <p class="better">${esc(T.better(hero.bestSan))}</p>
       <ul class="why">${[...hero.facts.map(f => factText(lang, f)), lineText(lang, hero.lineSan.slice(0, 6))].map(x => `<li>${esc(x)}</li>`).join('')}</ul>
       <button class="primary" data-drill="${esc(hero.id)}">${esc(T.trainIt)}</button>
@@ -477,11 +489,11 @@ function renderReport() {
     ${r.gameCount < 5 ? `<p class="notice">${esc(T.smallReport)}</p>` : ''}
     ${leak ? `
     <section class="hero">
-      <h2>${esc(T.leakTitle)}</h2>
-      <p class="hero-line">${esc(T.leakIntro(openingName(leak.family), leak.color === 'white', leak.familyGames, leak.familyScore))}</p>
+      <h2>${esc(T.leakTitle(leak.count))}</h2>
+      <p class="hero-line">${esc(T.leakIntro(openingName(leak.family), leak.color === 'white', leak.familyGames, leak.familyScore, leak.count))}</p>
       <div class="hero-board" id="leak-board"></div>
       <p class="arrow-key small"><span class="k-played"></span>${esc(T.keyPlayed)}<span class="k-best"></span>${esc(T.keyBest)}</p>
-      <p class="hero-line">${esc(T.leakBody(leak.moveNumber, leak.played, leak.count, leak.lost, leak.inBook))}</p>
+      <p class="hero-line">${rich(T.leakBody(leak.moveNumber, leak.played, leak.count, leak.lost, leak.inBook))}</p>
       <p class="better">${esc(T.leakBook(leak.bookMove, leak.inBook))}</p>
       ${leak.slip ? `<p class="sub">${esc(T.leakSlip(leak.slip.moveNumber, leak.slip.played, leak.slip.best))}</p>` : ''}
       <p class="sub">${esc(T.leakLine)} ${ltr(formatLine(leak.practice))}</p>
@@ -521,13 +533,13 @@ function renderReport() {
     ${r.weakLines.length ? `
     <section class="block weak">
       <h3>${esc(T.weakLines)}</h3>
-      <ul>${r.weakLines.map(w => `<li><p class="wl">${esc(T.weakLine({ ...w, name: openingName(w.name) }))}</p>${w.deviation ? `<p class="dev">${esc(T.deviation(w.deviation.moveNumber, w.deviation.san, w.deviation.bestSan, w.deviation.count))}</p><div class="chips">${chip(T.trainIt, 'train', `data-drill="${esc(w.deviation.drillId)}"`)}</div>` : ''}</li>`).join('')}</ul>
+      <ul>${r.weakLines.map(w => `<li><p class="wl">${esc(T.weakLine({ ...w, name: openingName(w.name) }))}</p>${w.deviation ? `<p class="dev">${rich(T.deviation(w.deviation.moveNumber, w.deviation.san, w.deviation.bestSan, w.deviation.count))}</p><div class="chips">${chip(T.trainIt, 'train', `data-drill="${esc(w.deviation.drillId)}"`)}</div>` : ''}</li>`).join('')}</ul>
     </section>` : ''}
     ${r.later.length ? `
     <section class="block later">
       <h3>${esc(T.laterTitle)}</h3>
       <p class="sub">${esc(T.laterSub)}</p>
-      <ul>${r.later.map(l => `<li><p><b>${nm(l.opening)}</b><br>${esc(T.laterItem(l.moveNumber, l.san, l.bestSan))}</p><div class="chips">${chip(T.trainIt, 'train', `data-drill="${esc(l.drillId)}"`)}${chip(T.whyNotMine(l.san), 'why', `data-why="${esc(l.drillId)}"`, 'warn')}</div></li>`).join('')}</ul>
+      <ul>${r.later.map(l => `<li><p><b>${nm(l.opening)}</b><br>${rich(T.laterItem(l.moveNumber, l.san, l.bestSan))}</p><div class="chips">${chip(T.trainIt, 'train', `data-drill="${esc(l.drillId)}"`)}${chip(T.whyNotMine(l.san), 'why', `data-why="${esc(l.drillId)}"`, 'warn')}</div></li>`).join('')}</ul>
     </section>` : ''}
     </details>
     <p class="fine">${esc(T.notAffiliated)}</p>
@@ -535,7 +547,7 @@ function renderReport() {
   bindCommon();
   if (leak) {
     const d = r.drills[leak.drillId];
-    const b = new Board($('#leak-board')!, { orientation: leak.color, label: T.leakTitle });
+    const b = new Board($('#leak-board')!, { orientation: leak.color, label: T.leakTitle(leak.count) });
     b.setFen(d.fen);
     const bookUci = (() => { try { return new Chess(d.fen).move(leak.bookMove).lan; } catch { return ''; } })();
     const arrows: Arrow[] = [{ from: d.playedUci.slice(0, 2), to: d.playedUci.slice(2, 4), color: 'played' }];
@@ -725,8 +737,8 @@ function renderDrill() {
     board.setMarks([[uci.slice(2, 4), 'bad']]);
     if (judged) board.setBadge({ sq: uci.slice(2, 4), cls: judged.cls, label: CLASS_SYMBOL[judged.cls] });
     if (s.misses >= 2) hintLevel = Math.max(hintLevel, s.misses >= 3 ? 2 : 1);
-    const answer = res.answer ? `<p class="hint-msg">${esc(T.playTheAnswer(uciToSan(fenBefore, res.answer) ?? res.answer))}</p>` : '';
-    showPlaying(`${judged ? verdictHtml(judged.cls, san, judged) : ''}<p class="wrong">${esc(T.wrongTry(san))} ${esc(T.tryAgain)}</p>${answer}`);
+    const answer = res.answer ? `<p class="hint-msg">${rich(T.playTheAnswer(uciToSan(fenBefore, res.answer) ?? res.answer))}</p>` : '';
+    showPlaying(`${judged ? verdictHtml(judged.cls, san, judged) : ''}<p class="wrong">${rich(T.wrongTry(san))} ${esc(T.tryAgain)}</p>${answer}`);
     setTimeout(() => {
       if (my !== epoch || s.status !== 'playing') return;
       restore(fenBefore);
@@ -1372,10 +1384,10 @@ function renderLine() {
       if (idx > 0) { board.setArrows([{ from: ucis[idx - 1].slice(0, 2), to: ucis[idx - 1].slice(2, 4), color: 'line' }]); badgeAt(idx - 1); }
       const end = idx >= ucis.length;
       const note = idx > 0 ? sel.notes?.[idx - 1] : undefined;
-      const noteHtml = note ? `<p class="wrong">${esc(T.yourMoveHere(moves[idx - 1], note.san, noteCls(note.cls)))}</p>` : '';
-      const trapNote = trap && idx === trap.blunder + 1 ? `<p class="wrong">${esc(trap.note ?? T.trapBlunder(moves[trap.blunder]))}</p>` : '';
+      const noteHtml = note ? `<p class="wrong">${rich(T.yourMoveHere(moves[idx - 1], note.san, noteCls(note.cls)))}</p>` : '';
+      const trapNote = trap && idx === trap.blunder + 1 ? `<p class="wrong">${rich(trap.note ?? T.trapBlunder(moves[trap.blunder]))}</p>` : '';
       const alt = !trap && idx < ucis.length ? alts.get(idx) : undefined;
-      const altHtml = alt ? `<div class="alt-here"><p class="hint-msg">${esc(T.altHere(moveLabel(idx, alt.m), sharePct(alt), T.cls[alt.cls], moveLabel(idx + 1, alt.pv[0])))}</p><div class="chips">${chip(T.punishIt, 'train', 'data-act="alt"')}</div></div>` : '';
+      const altHtml = alt ? `<div class="alt-here"><p class="hint-msg">${rich(T.altHere(moveLabel(idx, alt.m), sharePct(alt), T.cls[alt.cls], moveLabel(idx + 1, alt.pv[0])))}</p><div class="chips">${chip(T.punishIt, 'train', 'data-act="alt"')}</div></div>` : '';
       msg.innerHTML = end ? `${noteHtml}<p class="prompt">${esc(T.lineEnd)}</p>${trap ? `<p>${rich(trap.idea)}</p>` : ''}${course ? '' : `<div class="chips">${chip(T.practice, 'train', 'data-act="to-practice"')}</div>`}`
         : `${idx > 0 ? verdictAt(idx - 1) : ''}${trapNote}${noteHtml}${altHtml}<p class="sub">${esc(T.watchHow)}</p>`;
       bar.innerHTML = `
@@ -1426,8 +1438,8 @@ function renderLine() {
     const mine = ucis.filter((_, i) => userTurn(i) && i >= task.start).length;
     const done = ucis.slice(0, idx).filter((_, i) => userTurn(i) && i >= task.start).length;
     const yours = sel.notes?.[idx];
-    const focus = yours ? `<p class="hint-msg">${esc(T.focusHere(yours.san))}</p>` : '';
-    const trapHere = trap?.note && idx === trap.blunder + 1 ? `<p class="wrong">${esc(trap.note)}</p>` : '';
+    const focus = yours ? `<p class="hint-msg">${rich(T.focusHere(yours.san))}</p>` : '';
+    const trapHere = trap?.note && idx === trap.blunder + 1 ? `<p class="wrong">${rich(trap.note)}</p>` : '';
     msg.innerHTML = `${extra ? '' : lastNote}<p class="prompt">${esc(task.start > 0 && done === 0 ? T.continueLine : T.linePractice)}</p><p class="sub">${ltr(`${done} / ${mine}`)}</p>${trapHere}${focus}${extra}`;
     bar.innerHTML = `<button class="ghost-btn" data-act="hint" ${hintLevel >= 2 ? 'disabled' : ''}>${esc(hintLevel === 0 ? T.hint1 : T.hint2)}</button>`;
     on('[data-act="hint"]', () => { hint(hintLevel + 1); prompt(`<p class="hint-msg">${esc(hintLevel >= 2 ? T.hint2Done : T.hint1Done)}</p>`); });
@@ -1481,7 +1493,7 @@ function renderLine() {
         : good && m.cls === 'book' ? `<p class="hint-msg">${esc(T.lineOtherBook(san))}</p>`
         : good ? `<p class="hint-msg">${esc(T.lineAlsoGood(san, T.cls[m.cls]))}</p>`
         : `<p class="wrong">${esc(T.lineNotIt(san, T.cls[m.cls]))}</p>${moveCard(m)}`;
-      const answer = wrongHere >= 3 ? `<p class="hint-msg">${esc(T.playTheAnswer(moves[here]))}</p>` : '';
+      const answer = wrongHere >= 3 ? `<p class="hint-msg">${rich(T.playTheAnswer(moves[here]))}</p>` : '';
       msg.innerHTML = head + answer;
       bar.innerHTML = `<button class="primary" data-act="take-back">${esc(T.retry)}</button>`;
       msg.querySelectorAll<HTMLElement>('[data-line]').forEach(b => (b.onclick = () => {
@@ -1533,7 +1545,7 @@ function gainText(e: PunishEntry): string {
     case 'mate': return T.gainMate(g.n);
     case 'material': {
       const list = (o: Partial<Record<string, number>>) => ['q', 'r', 'b', 'n', 'p'].filter(k => o[k]).map(k => T.piece(k, o[k]!)).join(T.and);
-      return T.gainMat(list(g.won), list(g.lost));
+      return g.back ? T.gainBack(list(g.won)) : T.gainMat(list(g.won), list(g.lost));
     }
     default: return T.gainEdge(g.pawns);
   }
@@ -1706,7 +1718,7 @@ async function renderSettings() {
     <label class="toggle"><input type="checkbox" id="sound" ${soundOn() ? 'checked' : ''}><span>${esc(T.sounds)}</span></label>
     ${privacy ? `<button class="ghost-btn wide" data-act="privacy">${esc(T.privacy)}</button>` : ''}
     <button class="ghost-btn wide" data-act="about">${esc(T.about)}</button>
-    <a class="ghost-btn wide" href="${esc(PRIVACY_URL)}" target="_blank" rel="noopener">${esc(T.privacy)} (web)</a>
+    <a class="ghost-btn wide" href="${esc(PRIVACY_URL)}" target="_blank" rel="noopener">${esc(T.privacyPolicy)}</a>
     <button class="ghost-btn wide danger" data-act="reset">${esc(T.reset)}</button>
     <p class="fine">${ltr('v' + APP_VERSION)}</p>
   </main>`;
@@ -1741,6 +1753,7 @@ function renderAbout() {
   root.innerHTML = `
   ${topbar(esc(T.licensesTitle), true)}
   <main class="about" dir="ltr">
+    ${getLang() === 'ar' ? `<div dir="rtl" lang="ar"><h2>دكتور الافتتاحيات</h2><p>التطبيق برنامج حر ومفتوح المصدر تحت رخصة GPL-3.0: تقدر تنسخه وتعدّله وتشاركه بنفس الرخصة. محرك التحليل هو Stockfish. مش تابع لـ Chess.com ولا Lichess. النص القانوني الكامل والتراخيص تحت بالإنجليزي.</p></div><hr>` : ''}
     <h2>Opening Doctor ${esc(APP_VERSION)}</h2>
     <p>Free software under the GNU General Public License v3 or later. You may copy, change and share it under that license. Source code: <a href="${esc(SOURCE_URL)}" target="_blank" rel="noopener">${esc(SOURCE_URL)}</a>.</p>
     <p>Written offer: for at least three years from the date you received this app, the complete corresponding source code of any version we distributed is available at the address above, or on request by email at no charge beyond the cost of shipping.</p>

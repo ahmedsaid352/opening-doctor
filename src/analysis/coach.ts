@@ -275,9 +275,14 @@ export function buildCoachReport(
   // a mistake in the real opening moves (up to LEAD_MOVES) when there is one
   const pain = new Map<string, number>();
   for (const v of opening) if (!v.book && v.loss >= 10) { const k = `${v.color}|${openingOf.get(v.gameId)}`; pain.set(k, (pain.get(k) ?? 0) + Math.min(v.loss, 50)); }
-  const worstFam = [...pain.entries()].sort((a, b) => b[1] - a[1])[0]?.[0];
+  // only accuse an opening the user played enough to judge (the table says so too), when there is one
+  const painSorted = [...pain.entries()].sort((a, b) => b[1] - a[1]);
+  const enough = painSorted.filter(([k]) => (famStat.get(k)?.games ?? 0) >= MIN_GAMES && openingLeaks.some(l => `${l.color}|${l.family}` === k));
+  const worstFam = (enough[0] ?? painSorted[0])?.[0];
   const inFam = openingLeaks.filter(l => `${l.color}|${l.family}` === worstFam);
-  const lead = inFam.filter(l => l.moveNumber <= LEAD_MOVES)[0] ?? inFam[0];
+  // a repeated mistake is a habit worth the headline; a one-off is only used when nothing repeats
+  const lead = inFam.filter(l => l.moveNumber <= LEAD_MOVES && l.count >= 2)[0] ?? inFam.filter(l => l.count >= 2)[0]
+    ?? inFam.filter(l => l.moveNumber <= LEAD_MOVES)[0] ?? inFam[0];
   if (lead) openingLeaks.splice(0, openingLeaks.length, lead, ...openingLeaks.filter(l => l !== lead));
 
   // extra: worst mistakes after the opening, one per position

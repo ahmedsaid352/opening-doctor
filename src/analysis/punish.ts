@@ -50,11 +50,13 @@ const VAL: Record<Piece, number> = { p: 1, n: 3, b: 3, r: 5, q: 9 };
 export type Gain =
   | { kind: 'mate'; n: number }
   /** what the punisher ends up with, after equal trades cancel out (counts per piece type) */
-  | { kind: 'material'; won: Partial<Record<Piece, number>>; lost: Partial<Record<Piece, number>> }
+  /** back: the punisher only wins back material it was down (a gambit pawn), so it is not ahead afterwards */
+  | { kind: 'material'; won: Partial<Record<Piece, number>>; lost: Partial<Record<Piece, number>>; back?: boolean }
   | { kind: 'edge'; pawns: number };
 /**
- * What the punishment wins, counted from the mistake itself (it may grab a pawn) to the end of the engine line,
- * stopping where no recapture is pending. Claimed only when the engine score backs it up.
+ * What the punishment wins: the captures from the mistake itself (it may grab a pawn) until the fight settles, that is
+ * until two quiet moves in a row. A pawn lost many moves later in the engine line is not part of the punishment.
+ * Claimed only when the engine score backs it up.
  */
 export function gainOf(e: PunishEntry): Gain {
   if (e.mt) return { kind: 'mate', n: e.mt };
@@ -64,9 +66,14 @@ export function gainOf(e: PunishEntry): Gain {
   const caps: { by: 'v' | 'p'; piece: Piece }[] = [];
   const seq = [e.m, ...e.pv];
   const played: { captured?: string }[] = [];
-  for (const m of seq) { try { played.push(c.move(m)); } catch { break; } }
-  let end = -1;
-  for (let i = 0; i < played.length; i++) if (!played[i + 1]?.captured) end = i;
+  let end = -1, quiet = 0, endFen = c.fen();
+  for (const m of seq) {
+    let mv;
+    try { mv = c.move(m); } catch { break; }
+    played.push(mv);
+    if (mv.captured) { end = played.length - 1; quiet = 0; endFen = c.fen(); }
+    else if (++quiet >= 2 && end >= 1) break;
+  }
   for (let i = 0; i <= end; i++) {
     const cap = played[i].captured as Piece | undefined;
     if (cap && cap in VAL) caps.push({ by: i % 2 === 0 ? 'v' : 'p', piece: cap });
@@ -83,7 +90,14 @@ export function gainOf(e: PunishEntry): Gain {
   }
   // a real gain, and one the engine agrees with (a line cut short can look like more than it is)
   if (value < 1 || value * 100 > e.e + 150 || !Object.keys(won).length) return edge;
-  return { kind: 'material', won, lost };
+  // material on the board afterwards, from the punisher's side: not ahead means the capture only won it back
+  const punisher = e.p.length % 2 === 0 ? 'b' : 'w';
+  let board = 0;
+  for (const ch of endFen.split(' ')[0]) {
+    const k = ch.toLowerCase() as Piece;
+    if (k in VAL) board += (ch === k ? 1 : -1) * (punisher === 'b' ? 1 : -1) * VAL[k];
+  }
+  return board <= 0 ? { kind: 'material', won, lost, back: true } : { kind: 'material', won, lost };
 }
 
 /** Severity: a rare blunder is worth as much as a common inaccuracy. */

@@ -54,6 +54,7 @@ button, input, select { font: inherit; color: inherit; }
 :focus-visible { outline: 3px solid var(--amber); outline-offset: 2px; }
 a { color: var(--teal); }
 bdi { unicode-bidi: isolate; }
+bdi[dir="ltr"] { white-space: nowrap; } /* a move like 5...Qxh4 must never break across lines */
 [hidden] { display: none !important; }
 
 .topbar {
@@ -199,7 +200,7 @@ tr.small { color: var(--ink-2); }
 .arrow.line line { stroke: var(--arrow-line); } .arrow.line polygon { fill: var(--arrow-line); }
 
 /* drill */
-.drill, .explore, .line { padding-block-end: 110px; }
+.drill, .explore, .line, body.has-tabs .explore { padding-block-end: calc(120px + env(safe-area-inset-bottom)); }
 .opening-name { color: var(--ink-2); margin: 0 0 10px; font-size: 14px; }
 .drill-msg { margin-block-start: 14px; min-block-size: 4.5em; }
 .drill-msg .prompt { font-size: 20px; font-weight: 600; margin: 0 0 4px; }

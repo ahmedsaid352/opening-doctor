@@ -60,7 +60,7 @@ function gainText(e: PunishEntry, l: Lang): string {
   if (g.kind === 'mate') return T.gainMate(g.n);
   if (g.kind === 'edge') return T.gainEdge(g.pawns);
   const list = (o: Partial<Record<string, number>>) => ['q', 'r', 'b', 'n', 'p'].filter(k => o[k]).map(k => T.piece(k, o[k]!)).join(T.and);
-  return T.gainMat(list(g.won), list(g.lost));
+  return g.back ? T.gainBack(list(g.won)) : T.gainMat(list(g.won), list(g.lost));
 }
 function mistakeText(e: PunishEntry, l: Lang): string {
   const T = dict(l);
@@ -134,7 +134,7 @@ function openingPage(o: LibOpening, l: Lang): string {
 <p>${richText(idea)}</p>
 <p class="sub">${T.starts} <span class="moves">${mv(formatLine(o.root))}</span></p>
 <a class="cta" href="${app}">${esc(T.cta(name))}</a>
-${lines.length ? `<h2>${T.lines}</h2><p class="sub">${T.linesSub}</p><ol>${lines.map(x => `<li><span class="moves">${mv(formatLine(x.moves))}</span>${x.share ? `<br><small>${pc(x.share)} ${T.games} · ${T.white} ${pc(x.whitePct)} · ${T.draw} ${pc(x.drawPct)} · ${T.black} ${pc(x.blackPct)}</small>` : ''}</li>`).join('')}</ol>` : ''}
+${lines.length ? `<h2>${T.lines}</h2><p class="sub">${T.linesSub}</p><ol>${lines.map(x => `<li><span class="moves">${mv(formatLine(x.moves))}</span>${x.games ? `<br><small>${x.share < 1 ? (l === 'ar' ? 'أقل من ' : '&lt;') + pc(1) : pc(x.share)} ${T.games} · ${T.white} ${pc(x.whitePct)} · ${T.draw} ${pc(x.drawPct)} · ${T.black} ${pc(x.blackPct)}</small>` : ''}</li>`).join('')}</ol>` : ''}
 ${o.traps.length ? `<h2>${T.traps}</h2>${o.traps.map(tr => `<div class="card"><h3>${esc(libText(tr.name, l))}</h3><p class="moves">${mv(formatLine(tr.moves))}</p><p>${richText(libText(tr.idea, l))}</p></div>`).join('')}` : ''}
 ${mistakes.length ? `<h2>${T.mistakes}</h2><p class="sub">${esc(T.mistakesSub(table.games))}</p>${mistakes.map(e => `<div class="card"><p class="moves">${mv(formatLine([...e.p, e.m]))}</p><p>${richText(mistakeText(e, l))}</p></div>`).join('')}` : ''}
 <a class="cta" href="${app}">${esc(T.cta(name))}</a>

@@ -2,7 +2,7 @@
 // the token is kept only on the player's device. No scope is requested: reading games needs none.
 // https://lichess.org/api#section/Introduction/Authentication
 
-export const LICHESS_CLIENT_ID = 'chess-analyzer-app';
+export const LICHESS_CLIENT_ID = 'opening-doctor';
 
 const b64url = (bytes: Uint8Array) =>
   btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');

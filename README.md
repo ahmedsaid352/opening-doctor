@@ -3,7 +3,7 @@
 A free chess opening coach for club players (Android, and web). It analyzes a player's finished games from Chess.com
 or Lichess with Stockfish on the device and shows where they lose in the opening: the #1 leak, repeated mistakes,
 per-opening results, and board drills. It also teaches how to punish the opening mistakes that 1100-1700 players
-really make (counted in 1,000,000 Lichess games), and has an openings library with main lines, traps and a course. No own server, no paid API, no AI text. Not affiliated with
+really make (counted in 1,000,000 Lichess games), and has an openings library with main lines, traps and a course. No paid API, no AI text. Not affiliated with
 Chess.com or Lichess.
 
 ## Commands (Node 24: `export PATH=~/.local/node24/bin:$PATH`)

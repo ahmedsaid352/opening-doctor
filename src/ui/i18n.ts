@@ -1,18 +1,22 @@
 // All interface text, English + Egyptian-friendly Modern Arabic. Numbers stay Western digits.
 export type Lang = 'en' | 'ar';
 
+/** Lichess ratings run roughly 350 points above Chess.com in this range ("1100-1700" → "750-1350"). */
+const ccBand = (band: string) => band.replace(/\d+/g, d => String(Math.max(100, Number(d) - 350)));
+
 const en = {
   appName: 'Opening Doctor',
   tagline: 'Find where your openings leak, and fix them',
   site: 'Where do you play?',
   username: 'Your username',
   usernamePh: 'e.g. magnus_fan',
+  usernameNeeded: 'Type your username first.',
   games: 'Games to check',
   time: 'Time control',
   all: 'All', bullet: 'Bullet', blitz: 'Blitz', rapid: 'Rapid', classical: 'Classical', daily: 'Daily',
   analyze: 'Analyze my games',
   connectLichess: 'Connect Lichess',
-  lichessWhy: 'Lichess asks you to sign in before it shares your game list. We only read your games; the key stays on this phone.',
+  lichessWhy: 'Lichess asks you to sign in before it shares your game list. We only read your games; the key stays on this device.',
   lichessConnected: 'Lichess connected.',
   notAffiliated: 'Not affiliated with Chess.com or Lichess.',
   fetching: 'Getting your games',
@@ -55,6 +59,7 @@ const en = {
   weakLine: (w: { name: string; games: number; scorePct: number }) => `${w.name}: ${w.scorePct}% score in ${w.games} games`,
   deviation: (m: number, san: string, best: string, c: number) => `${c > 1 ? `In ${c} games` : 'Once'} you played ${san} on move ${m}; ${best} keeps you on track.`,
   noLeaks: 'No clear mistakes in your first 10 moves. Check more games for a sharper picture.',
+  scoreNote: '"Your score" elsewhere in the report counts a draw as half a win, so it is higher than the win column.',
   smallReport: 'Fewer than 5 games: not enough to judge yet.',
   drillsToday: 'Today\'s drills',
   startDrills: 'Start drills',
@@ -67,8 +72,8 @@ const en = {
   drillSolved: 'Correct! You found the right move and played the line to the end.',
   drillFailed: 'You will see this one again tomorrow to lock it in.',
   next: 'Next', back: 'Back', hint: 'Hint', done: 'Done', skip: 'Skip',
-  settings: 'Settings', language: 'Language', privacy: 'Privacy choices', about: 'About and licenses',
-  reset: 'Delete my data on this phone', resetDone: 'Data deleted.',
+  settings: 'Settings', language: 'Language', privacy: 'Privacy choices', privacyPolicy: 'Privacy policy', about: 'About and licenses',
+  reset: 'Delete my data on this device', resetDone: 'Data deleted.',
   errUser: 'That username was not found. Check the spelling and the site.',
   resumeRun: 'Your last analysis stopped before it finished. Press the button again: it goes on from where it stopped, so it is much quicker.',
   errNet: 'No connection. Your last report is still here; try again when you are online.',
@@ -149,7 +154,7 @@ const en = {
   srcMasters: 'Most played in master games (Lichess opening explorer).',
   srcLichess: 'Most played in Lichess games rated 1400 to 2200.',
   srcBook: 'Offline: lines from the opening list, without play counts.',
-  lineStats: (share: number, w: number, d: number, b: number) => `${share}% of games. White wins ${w}%, draws ${d}%, Black wins ${b}%.`,
+  lineStats: (share: number, w: number, d: number, b: number) => `${share < 1 ? 'Under 1' : share}% of games. White wins ${w}%, draws ${d}%, Black wins ${b}%.`,
   yourFit: (g: number, f: number) => (g ? `You reached this line in ${g} game${g > 1 ? 's' : ''}` + (f ? ` and followed it to the end in ${f}.` : ', but never to the end.') : 'You have not played this line yet.'),
   yourDev: (m: number, played: string, exp: string, c: number) => `You leave it on move ${m} with ${played} (${c} game${c > 1 ? 's' : ''}). The line plays ${exp}.`,
   learnLine: 'Learn this line',
@@ -164,11 +169,11 @@ const en = {
   ownLines: (after: string) => `After your move ${after}: its main lines`,
   ownLinesSub: 'You often play this instead of the lines above, so here is how it usually goes on.',
   vsOpening: (name: string) => `vs ${name}`,
-  leakTitle: 'The opening move you keep getting wrong',
-  leakIntro: (fam: string, white: boolean, g: number, sc: number) => {
+  leakTitle: (c: number): string => (c >= 2 ? 'The opening move you keep getting wrong' : 'Your costliest opening move'),
+  leakIntro: (fam: string, white: boolean, g: number, sc: number, c = 1) => {
     const p = Math.round(sc);
     return `${fam} ${white ? 'with White' : 'with Black'}: ${g} games, you score ${p}%. ` +
-      (p >= 55 ? 'You do well here, but you give away the same thing at the same move every time. Fix it and you win even more.' : 'This is where those games start to go wrong.');
+      (g < 5 ? 'Too few games to call it a habit yet, but this move cost you.' : c >= 3 && p >= 55 ? 'You do well here, but you give away the same thing at the same move again and again. Fix it and you win even more.' : c >= 2 ? 'This is where those games start to go wrong.' : 'This move cost you here.');
   },
   leakBody: (m: number, played: string, c: number, lost: number, book = true) => {
     const what = book ? `you leave the known line with ${played}` : `you go wrong with ${played}`;
@@ -247,9 +252,9 @@ const en = {
   trapPlayWhite: 'Practice it as White', trapPlayBlack: 'Practice it as Black',
   trapBlunder: (san: string) => `${san} is the losing move: this is where the trap closes.`,
   punishTitle: 'Punish their common mistakes',
-  punishSub: (games: number, band: string) => `Mistakes that players rated ${band} really make in this opening, based on ${games.toLocaleString('en')} Lichess games, and how to punish them. (The main lines come from master games.)`,
+  punishSub: (games: number, band: string) => `Mistakes that players rated ${band} on Lichess (about ${ccBand(band)} on Chess.com) really make in this opening, based on ${games.toLocaleString('en')} Lichess games, and how to punish them. (The main lines come from master games.)`,
   punishMineTitle: 'Punish your opponents\' mistakes',
-  punishMineSub: (band: string) => `In the positions your own games reach, these are the moves club players (rated ${band} on Lichess) get wrong most often. Learn the punishment before you meet them.`,
+  punishMineSub: (band: string) => `In the positions your own games reach, these are the moves club players (rated ${band} on Lichess, about ${ccBand(band)} on Chess.com) get wrong most often. Learn the punishment before you meet them.`,
   punishAs: (white: boolean): string => (white ? 'When you play White' : 'When you play Black'),
   punishCard: (mv: string, pct: number, cls: string) => `${pct}% of players play ${mv} here: ${/^[aeiou]/i.test(cls) ? 'an' : 'a'} ${cls.toLowerCase()}.`,
   punishHow: (mv: string, gain: string) => `Punish it with ${mv}: ${gain}.`,
@@ -262,6 +267,7 @@ const en = {
   },
   and: ' and ',
   gainMat: (won: string, lost: string) => `you win ${won}${lost ? ` for ${lost}` : ''}`,
+  gainBack: (won: string) => `you win back ${won} and the material is level again`,
   gainEdge: (p: number) => `no material, but you get a clear advantage (the engine says +${p})`,
   punishFound: (f: number) => `Only ${f}% of players find this answer.`,
   punishFoundMany: (f: number) => `${f}% of players find this answer: make sure you are one of them.`,
@@ -283,22 +289,34 @@ type Dict = typeof en;
 /** Arabic count of times: مرة / مرتين / 3 مرات / 11 مرة */
 const marrat = (n: number) => (n === 1 ? 'مرة واحدة' : n === 2 ? 'مرتين' : n <= 10 ? `${n} مرات` : `${n} مرة`);
 
+/** Arabic counted nouns: 1 → "ماتش واحد", 2 → "ماتشين", 3–10 → "3 ماتشات", 11+ (and 0) → "11 ماتش". */
+const cnt = (one: string, two: string, few: string, many: string) => (v: number | string) => {
+  const n = Number(v);
+  return n === 1 ? one : n === 2 ? two : n >= 3 && n <= 10 ? `${v} ${few}` : `${v} ${many}`; };
+const gms = cnt('ماتش واحد', 'ماتشين', 'ماتشات', 'ماتش');
+const errs = cnt('غلطة واحدة', 'غلطتين', 'غلطات', 'غلطة');
+const blun = cnt('غلطة فادحة واحدة', 'غلطتين فادحتين', 'غلطات فادحة', 'غلطة فادحة');
+const traps = cnt('فخ واحد', 'فخّين', 'فخاخ', 'فخ');
+const lns = cnt('خط واحد', 'خطين', 'خطوط', 'خط');
+const tries = cnt('محاولة واحدة', 'محاولتين', 'محاولات', 'محاولة');
+
 const ar: Dict = {
   appName: 'دكتور الافتتاحيات',
   tagline: 'اعرف افتتاحياتك بتخسر فين، وصلّحها',
   site: 'بتلعب فين؟',
   username: 'اسم المستخدم',
   usernamePh: 'مثلاً magnus_fan',
+  usernameNeeded: 'اكتب اسم المستخدم الأول.',
   games: 'عدد الماتشات',
   time: 'نوع الوقت',
   all: 'الكل', bullet: 'بولت', blitz: 'بليتز', rapid: 'رابيد', classical: 'كلاسيك', daily: 'يومي',
   analyze: 'حلّل ماتشاتي',
   connectLichess: 'اربط Lichess',
-  lichessWhy: 'Lichess بيطلب تسجيل دخول قبل ما يدي قايمة ماتشاتك. إحنا بنقرا الماتشات بس، والمفتاح بيفضل على موبايلك.',
+  lichessWhy: 'Lichess بيطلب تسجيل دخول قبل ما يدي قايمة ماتشاتك. إحنا بنقرا الماتشات بس، والمفتاح بيفضل على جهازك.',
   lichessConnected: 'تم ربط Lichess.',
   notAffiliated: 'التطبيق مش تابع لـ Chess.com ولا Lichess.',
   fetching: 'بنجيب ماتشاتك',
-  fetched: n => `${n} ماتش لحد دلوقتي`,
+  fetched: n => `${gms(n)} لحد دلوقتي`,
   loadingEngine: 'بنشغّل المحرك',
   passA: 'بنراجع كل نقلات الافتتاح',
   passB: 'بنبص بعمق على أسوأ نقلاتك',
@@ -306,24 +324,24 @@ const ar: Dict = {
   keepOpen: 'خلي التطبيق مفتوح. لو اتقفل، المرة الجاية هيكمل من مكان ما وقف.',
   cancel: 'وقّف',
   quickCheck: 'فحص بالمحرك لافتتاحياتك (أول 10 نقلات)',
-  gamesChecked: n => `اتفحص ${n} ماتش.`,
+  gamesChecked: n => `اتفحص ${gms(n)}.`,
   reanalyze: 'افحص الماتشات الجديدة',
   heroTitle: 'أكبر ثغرة في افتتاحياتك',
-  resLetter: { win: 'ف', draw: 'ت', loss: 'خ' },
+  resLetter: { win: '✓', draw: '=', loss: '✗' },
   keyPlayed: 'نقلتك', keyBest: 'النقلة الأحسن',
   movesChecked: (d, n) => `النقلة ${d} من ${n}`,
   heroBody: (count, lost, san, move) =>
-    count > 1 ? `لعبت \u2066${san}\u2069 في النقلة ${move} في ${count} ماتشات وخسرت ${lost} منهم.` : `في النقلة ${move} لعبت \u2066${san}\u2069.`,
+    count > 1 ? `لعبت \u2066${san}\u2069 في النقلة ${move} في ${gms(count)} وخسرت ${lost} منهم.` : `في النقلة ${move} لعبت \u2066${san}\u2069.`,
   better: b => `الأحسن: \u2066${b}\u2069`,
   trainIt: 'اتمرّن عليها',
   top3: 'اتمرّن على التلاتة دول الأسبوع ده',
-  topRepeat: p => `بطّل تلعب \u2066${p.san}\u2069 في النقلة ${p.move}: عملتها في ${p.count} ماتشات. العب \u2066${p.best}\u2069 بدلها.`,
-  topLine: (name, p) => `\u2068${name}\u2069: نتيجتك \u2066${p.scorePct}%\u2069 في ${p.games} ماتش.${p.san ? ` بتبوظ في النقلة ${p.move} بـ\u2066${p.san}\u2069، و\u2066${p.best}\u2069 أحسن.` : ''}`,
+  topRepeat: p => `بطّل تلعب \u2066${p.san}\u2069 في النقلة ${p.move}: عملتها في ${gms(p.count)}. العب \u2066${p.best}\u2069 بدلها.`,
+  topLine: (name, p) => `\u2068${name}\u2069: نتيجتك \u2066${p.scorePct}%\u2069 في ${gms(p.games)}.${p.san ? ` بتبوظ في النقلة ${p.move} بـ\u2066${p.san}\u2069، و\u2066${p.best}\u2069 أحسن.` : ''}`,
   topFact: p => ({
-    F1: `بتسيب قطع من غير حماية (${p.games} ماتشات). قبل كل نقلة شوف الخصم يقدر ياخد إيه.`,
-    F2: `بتفوّت قطع ببلاش (${p.games} ماتشات). دوّر الأول على قطع الخصم اللي مش محمية.`,
-    F3: `بتحرك نفس القطعة مرتين بدري (${p.games} ماتشات). طلّع قطعة جديدة بدلها.`,
-    F4: `بتطلّع الوزير بدري (${p.games} ماتشات). طلّع الأحصنة والأفيال الأول.`,
+    F1: `بتسيب قطع من غير حماية (${gms(p.games)}). قبل كل نقلة شوف الخصم يقدر ياخد إيه.`,
+    F2: `بتفوّت قطع ببلاش (${gms(p.games)}). دوّر الأول على قطع الخصم اللي مش محمية.`,
+    F3: `بتحرك نفس القطعة مرتين بدري (${gms(p.games)}). طلّع قطعة جديدة بدلها.`,
+    F4: `بتطلّع الوزير بدري (${gms(p.games)}). طلّع الأحصنة والأفيال الأول.`,
   } as Record<string, string>)[String(p.factId)] ?? '',
   topSingle: p => `النقلة ${p.move}: \u2066${p.san}\u2069 كلفتك، و\u2066${p.best}\u2069 كانت أحسن.`,
   blunderTitle: 'الأخطاء الفادحة في أول 10 نقلات',
@@ -334,9 +352,10 @@ const ar: Dict = {
   opening: 'الافتتاحية', gamesShort: 'ماتشات', win: 'مكسب', draw: 'تعادل', loss: 'خسارة',
   smallSample: 'أقل من 5 ماتشات، لسه مش هنحكم',
   weakLines: 'افتتاحياتك الضعيفة بتبوظ فين',
-  weakLine: w => `\u2068${w.name}\u2069: نتيجتك \u2066${w.scorePct}%\u2069 في ${w.games} ماتش`,
-  deviation: (m, san, best, c) => `${c > 1 ? `في ${c} ماتشات` : 'مرة'} لعبت \u2066${san}\u2069 في النقلة ${m}، و\u2066${best}\u2069 بتخليك ماشي صح.`,
+  weakLine: w => `\u2068${w.name}\u2069: نتيجتك \u2066${w.scorePct}%\u2069 في ${gms(w.games)}`,
+  deviation: (m, san, best, c) => `${c > 1 ? `في ${gms(c)}` : 'مرة'} لعبت \u2066${san}\u2069 في النقلة ${m}، و\u2066${best}\u2069 بتخليك ماشي صح.`,
   noLeaks: 'مفيش أخطاء افتتاح واضحة في الماتشات دي. افحص ماتشات أكتر عشان الصورة تبقى أوضح.',
+  scoreNote: 'لما بنقول «نتيجتك» في التقرير، التعادل بيتحسب نص مكسب، عشان كده بتطلع أعلى من عمود المكسب.',
   smallReport: 'أقل من 5 ماتشات: مش كفاية عشان نحكم.',
   drillsToday: 'تمارين النهارده',
   startDrills: 'ابدأ التمارين',
@@ -349,8 +368,8 @@ const ar: Dict = {
   drillSolved: 'صح! لقيت النقلة الصح وكمّلت الخط للآخر.',
   drillFailed: 'هتشوف التمرين ده تاني بكرة.',
   next: 'اللي بعده', back: 'رجوع', hint: 'تلميح', done: 'خلصت', skip: 'فوّت',
-  settings: 'الإعدادات', language: 'اللغة', privacy: 'اختيارات الخصوصية', about: 'عن التطبيق والتراخيص',
-  reset: 'امسح بياناتي من الموبايل ده', resetDone: 'البيانات اتمسحت.',
+  settings: 'الإعدادات', language: 'اللغة', privacy: 'اختيارات الخصوصية', privacyPolicy: 'سياسة الخصوصية', about: 'عن التطبيق والتراخيص',
+  reset: 'امسح بياناتي من الجهاز ده', resetDone: 'البيانات اتمسحت.',
   errUser: 'اسم المستخدم ده مش موجود. راجع الكتابة والموقع.',
   resumeRun: 'التحليل اللي فات وقف قبل ما يخلص. دوس على الزرار تاني، وهيكمّل من مكان ما وقف فهيبقى أسرع بكتير.',
   errNet: 'مفيش نت. آخر تقرير لسه موجود؛ جرّب تاني لما النت يرجع.',
@@ -361,7 +380,7 @@ const ar: Dict = {
   licensesTitle: 'عن التطبيق والتراخيص',
   linesTitle: 'اتعلم الخطوط الأساسية لافتتاحياتك',
   linesSub: 'أكتر الخطوط اللي بتتلعب (لحد 5) في كل افتتاحية بتلعبها، وإنت بتخرج منها فين.',
-  openingCard: (games, score) => `${games} ماتش، نتيجتك \u2066${score}%\u2069`,
+  openingCard: (games, score) => `${gms(games)}، نتيجتك \u2066${score}%\u2069`,
   topLinesBtn: 'أهم الخطوط',
   gamesTitle: 'راجع ماتش واحد',
   gamesSub: 'كل نقلة للاعبين الاتنين: إيه الصح، وإيه الغلط، وليه.',
@@ -375,7 +394,7 @@ const ar: Dict = {
   vs: o => `ضد \u2068${o}\u2069`,
   anonymous: 'ضيف (Anonymous)',
   computer: n => `الكمبيوتر (مستوى ${n})`,
-  openingErrors: (m, b) => (m + b ? `${b ? `${b} غلطة فادحة` : ''}${m && b ? '، ' : ''}${m ? `${m} غلطة` : ''} في الافتتاح` : 'افتتاح نضيف'),
+  openingErrors: (m, b) => (m + b ? `${b ? blun(b) : ''}${m && b ? '، ' : ''}${m ? errs(m) : ''} في الافتتاح` : 'افتتاح نضيف'),
   review: 'راجع',
   reviewing: 'بنراجع كل نقلة',
   needEngine: 'بنشغّل المحرك',
@@ -417,7 +436,7 @@ const ar: Dict = {
   oppReply: 'العب أحسن رد للخصم',
   undo: 'ارجع نقلة', resetPos: 'ابدأ من الأول',
   engineFail: 'المحرك مقدرش يشتغل على الجهاز ده.',
-  triesLeft: n => (n === 1 ? 'فاضل محاولة واحدة' : `فاضل ${n} محاولات`),
+  triesLeft: n => `فاضل ${tries(n)}`,
   wrongTry: san => `\u2066${san}\u2069 مش هي النقلة.`,
   outOfTries: 'خلصت المحاولات',
   answerWas: san => `النقلة الصح كانت \u2066${san}\u2069، واتلعبت على البورد.`,
@@ -430,9 +449,9 @@ const ar: Dict = {
   srcMasters: 'الأكتر لعباً في ماتشات الأساتذة (مستكشف افتتاحيات Lichess).',
   srcLichess: 'الأكتر لعباً في ماتشات Lichess لتقييم من 1400 لـ 2200.',
   srcBook: 'من غير نت: خطوط من قايمة الافتتاحيات، من غير أعداد.',
-  lineStats: (share, w, d, b) => `\u2066${share}%\u2069 من الماتشات. الأبيض بيكسب \u2066${w}%\u2069، تعادل \u2066${d}%\u2069، الأسود بيكسب \u2066${b}%\u2069.`,
-  yourFit: (g, f) => (g ? `وصلت للخط ده في ${g} ماتش` + (f ? `، وكمّلته للآخر في ${f}.` : '، بس ولا مرة كمّلته للآخر.') : 'لسه ملعبتش الخط ده.'),
-  yourDev: (m, played, exp, c) => `بتخرج منه في النقلة ${m} بـ\u2066${played}\u2069 (${c} ماتش). الخط بيلعب \u2066${exp}\u2069.`,
+  lineStats: (share, w, d, b) => `${share < 1 ? 'أقل من ' : ''}\u2066${share < 1 ? 1 : share}%\u2069 من الماتشات. الأبيض بيكسب \u2066${w}%\u2069، تعادل \u2066${d}%\u2069، الأسود بيكسب \u2066${b}%\u2069.`,
+  yourFit: (g, f) => (g ? `وصلت للخط ده في ${gms(g)}` + (f ? `، وكمّلته للآخر في ${f}.` : '، بس ولا مرة كمّلته للآخر.') : 'لسه ملعبتش الخط ده.'),
+  yourDev: (m, played, exp, c) => `بتخرج منه في النقلة ${m} بـ\u2066${played}\u2069 (${gms(c)}). الخط بيلعب \u2066${exp}\u2069.`,
   learnLine: 'اتعلم الخط ده',
   practice: 'اتمرّن عليه',
   watch: 'اتفرج عليه',
@@ -445,22 +464,22 @@ const ar: Dict = {
   ownLines: after => `بعد نقلتك \u2066${after}\u2069: أهم خطوطها`,
   ownLinesSub: 'إنت غالباً بتلعب دي بدل الخطوط اللي فوق، فدي الطريقة اللي بتكمّل بيها عادةً.',
   vsOpening: name => `ضد \u2068${name}\u2069`,
-  leakTitle: 'النقلة اللي بتغلط فيها كل مرة في الافتتاح',
-  leakIntro: (fam, white, g, sc) => {
+  leakTitle: c => (c >= 2 ? 'النقلة اللي بتكرر غلطتك فيها في الافتتاح' : 'أغلى نقلة غلط في افتتاحياتك'),
+  leakIntro: (fam, white, g, sc, c = 1) => {
     const p = Math.round(sc);
-    return `\u2068${fam}\u2069 ${white ? 'بالأبيض' : 'بالأسود'}: ${g} ماتش، ونتيجتك \u2066${p}%\u2069. ` +
-      (p >= 55 ? 'إنت كويس فيها، بس بتسيب نفس الحاجة في نفس النقلة كل مرة. صلّحها وهتكسب أكتر.' : 'من هنا الماتشات دي بتبدأ تبوظ.');
+    return `\u2068${fam}\u2069 ${white ? 'بالأبيض' : 'بالأسود'}: ${gms(g)}، ونتيجتك \u2066${p}%\u2069. ` +
+      (g < 5 ? 'الماتشات لسه قليلة عشان نقول إنها عادة، بس النقلة دي كلفتك.' : c >= 3 && p >= 55 ? 'إنت كويس فيها، بس بتسيب نفس الحاجة في نفس النقلة كذا مرة. صلّحها وهتكسب أكتر.' : c >= 2 ? 'من هنا الماتشات دي بتبدأ تبوظ.' : 'النقلة دي كلفتك هنا.');
   },
   leakBody: (m, played, c, lost, book = true) => {
     const what = book ? `بتخرج عن الخط المعروف بـ\u2066${played}\u2069` : `بتغلط وتلعب \u2066${played}\u2069`;
-    return c > 1 ? `في النقلة ${m} ${what}، في ${c} ماتشات (خسرت ${lost}).` : `في النقلة ${m} ${what}.`;
+    return c > 1 ? `في النقلة ${m} ${what}، في ${gms(c)} (خسرت ${lost}).` : `في النقلة ${m} ${what}.`;
   },
   leakBook: (b, book = true) => (book ? `النقلة المعروفة هي \u2066${b}\u2069.` : `الصح هنا \u2066${b}\u2069.`),
   leakLine: 'الخط اللي محتاج تتعلمه:',
   practiseOpening: 'اتمرّن على خط الافتتاح ده',
   trainPosition: 'اتمرّن على الوضع ده',
   moreLeaks: 'أماكن تانية افتتاحياتك بتبوظ فيها',
-  leakShort: (fam, m, played, b, c, book = true) => `\u2068${fam}\u2069، النقلة ${m}: بتلعب \u2066${played}\u2069، ${book ? 'والمعروفة' : 'والأحسن'} \u2066${b}\u2069${c > 1 ? ` (${c} ماتشات)` : ''}.`,
+  leakShort: (fam, m, played, b, c, book = true) => `\u2068${fam}\u2069، النقلة ${m}: بتلعب \u2066${played}\u2069، ${book ? 'والمعروفة' : 'والأحسن'} \u2066${b}\u2069${c > 1 ? ` (${gms(c)})` : ''}.`,
   tacticTitle: 'وكمان في أول 10 نقلات',
   focusHere: played => `هنا بالظبط بتغلط عادةً: في ماتشاتك لعبت \u2066${played}\u2069 هنا.`,
   leakSlip: (m, played, best) => `المشكلة بتبدأ قبل كده: في النقلة ${m} \u2066${played}\u2069 مكانتش أحسن حاجة (\u2066${best}\u2069 أحسن). الخط اللي هتتعلمه نضيف من أول نقلة.`,
@@ -503,7 +522,7 @@ const ar: Dict = {
   alsoGood: (san, line) => `\u2066${san}\u2069 كويسة زي${line ? ` \u2066${line}\u2069` : ' أحسن نقلة'}. إجابة صح.`,
   tryAgain: 'جرّب تاني.',
   playTheAnswer: san => `النقلة الصح \u2066${san}\u2069. العبها عشان تكمّل.`,
-  drillSolvedHelp: n => (n ? `خلصت، بـ ${n} محاولة غلط.` : 'خلصت، بمساعدة.'),
+  drillSolvedHelp: n => (n ? `خلصت، بـ${tries(n)} غلط.` : 'خلصت، بمساعدة.'),
   startCourse: n => `اتعلم الـ ${n} خطوط دول خطوة بخطوة`,
   courseHow: 'لكل خط: اتفرج عليه، العبه كله، وبعدين كمّله من النص. وفي الآخر اختبار قصير على كل الخطوط مع بعض.',
   courseStep: (i, n, line) => `خطوة ${i} من ${n} · الخط ${line}`,
@@ -512,7 +531,7 @@ const ar: Dict = {
   watchHow: 'دوس "النقلة اللي بعد" عشان تشوف الخط نقلة نقلة.',
   nextStep: 'الخطوة اللي بعدها',
   continueLine: 'كمّل الخط من هنا',
-  lineDoneErrors: n => `خلصت الخط بـ ${n} غلطة. جرّبه كمان مرة عشان يثبت.`,
+  lineDoneErrors: n => `خلصت الخط بـ${errs(n)}. جرّبه كمان مرة عشان يثبت.`,
   courseDone: 'خلصت كل الخطوط والاختبار.',
   otherMistakes: 'أخطاء تانية في أول 10 نقلات (مش نظرية افتتاح)',
   libraryTitle: 'مكتبة الافتتاحيات',
@@ -520,7 +539,7 @@ const ar: Dict = {
   openLibrary: 'شوف كل الافتتاحيات',
   forWhite: 'افتتاحيات للأبيض', forBlack: 'افتتاحيات للأسود',
   youPlay: 'إنت بتلعبها',
-  libMeta: (lines, n) => `${lines} خطوط أساسية` + (n ? ` · ${n} ${n > 1 ? 'فخاخ' : 'فخ'}` : ''),
+  libMeta: (lines, n) => (lines === 1 ? 'خط أساسي واحد' : lines === 2 ? 'خطين أساسيين' : `${lns(lines)} أساسية`) + (n ? ` · ${traps(n)}` : ''),
   mainLinesBtn: lines => `اتعلم الـ ${lines} خطوط الأساسية`,
   trapsTitle: 'الفخاخ',
   noTraps: 'مفيش فخاخ مشهورة هنا. اتعلم الخطوط الأساسية بدلها.',
@@ -528,9 +547,9 @@ const ar: Dict = {
   trapPlayWhite: 'اتمرّن عليه بالأبيض', trapPlayBlack: 'اتمرّن عليه بالأسود',
   trapBlunder: san => `\u2066${san}\u2069 هي النقلة الخسرانة: هنا الفخ بيتقفل.`,
   punishTitle: 'عاقب أخطاء الخصم الشائعة',
-  punishSub: (games, band) => `أخطاء بيعملها فعلاً لعيبة تقييمهم ${band} في الافتتاح ده، من ${games.toLocaleString('en')} ماتش على Lichess، وإزاي تعاقبهم عليها. (الخطوط الأساسية من ماتشات الأساتذة.)`,
+  punishSub: (games, band) => `أخطاء بيعملها فعلاً لعيبة تقييمهم ${band} على Lichess (يعني حوالي ${ccBand(band)} على Chess.com) في الافتتاح ده، من ${games.toLocaleString('en')} ماتش على Lichess، وإزاي تعاقبهم عليها. (الخطوط الأساسية من ماتشات الأساتذة.)`,
   punishMineTitle: 'عاقب أخطاء خصومك في افتتاحاتك',
-  punishMineSub: band => `في الأوضاع اللي ماتشاتك بتوصلها، دي أكتر النقلات اللي لعيبة المستوى ده (${band} على Lichess) بيغلطوا فيها. اتعلم العقاب قبل ما تقابلها.`,
+  punishMineSub: band => `في الأوضاع اللي ماتشاتك بتوصلها، دي أكتر النقلات اللي لعيبة المستوى ده (${band} على Lichess، يعني حوالي ${ccBand(band)} على Chess.com) بيغلطوا فيها. اتعلم العقاب قبل ما تقابلها.`,
   punishAs: white => (white ? 'لما تلعب بالأبيض' : 'لما تلعب بالأسود'),
   punishCard: (mv, pct, cls) => `\u2066${pct}%\u2069 من اللعيبة بيلعبوا \u2066${mv}\u2069 هنا: ${cls}.`,
   punishHow: (mv, gain) => `عاقبه بـ\u00a0\u2066${mv}\u2069: ${gain}.`,
@@ -543,6 +562,7 @@ const ar: Dict = {
   },
   and: ' و',
   gainMat: (won, lost) => `بتكسب ${won}${lost ? ` مقابل ${lost}` : ''}`,
+  gainBack: won => `بترجّع ${won} والخامات بتتعادل تاني`,
   gainEdge: p => `من غير مكسب خامات، بس بتاخد أفضلية واضحة (المحرك بيقول \u2066+${p}\u2069)`,
   punishFound: f => `\u2066${f}%\u2069 بس من اللعيبة بيلاقوا الرد ده.`,
   punishFoundMany: f => `\u2066${f}%\u2069 من اللعيبة بيلاقوا الرد ده: خليك منهم.`,

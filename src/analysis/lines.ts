@@ -92,13 +92,15 @@ export async function topLines(root: string[], explore: Explore, o: { limit?: nu
   const first = await explore(root);
   const rootGames = total(first);
   const minGames = Math.max(5, rootGames * 0.01);
-  type Node = { moves: string[]; games: number; stats: { white: number; draws: number; black: number }; res?: ExplorerResult };
-  const open: Node[] = [{ moves: root, games: rootGames, stats: first, res: first }];
+  // frac: the share of the root's games that follow this path, move by move. Position counts include games that
+  // arrive by other move orders, so games / rootGames can pass 100%; the product of move frequencies cannot.
+  type Node = { moves: string[]; games: number; frac: number; stats: { white: number; draws: number; black: number }; res?: ExplorerResult };
+  const open: Node[] = [{ moves: root, games: rootGames, frac: 1, stats: first, res: first }];
   const out: PopularLine[] = [];
   let requests = 1;
   const finish = (n: Node) => {
     const t = total(n.stats);
-    out.push({ moves: n.moves, games: n.games, share: pct(n.games, rootGames), whitePct: pct(n.stats.white, t), drawPct: pct(n.stats.draws, t), blackPct: pct(n.stats.black, t) });
+    out.push({ moves: n.moves, games: n.games, share: Math.round(n.frac * 100), whitePct: pct(n.stats.white, t), drawPct: pct(n.stats.draws, t), blackPct: pct(n.stats.black, t) });
   };
   while (open.length && out.length < limit) {
     open.sort((a, b) => b.games - a.games);
@@ -107,7 +109,8 @@ export async function topLines(root: string[], explore: Explore, o: { limit?: nu
     if (!n.res) { n.res = await explore(n.moves); requests++; }
     const kids = n.res.moves.filter(m => total(m) >= minGames).slice(0, 4);
     if (!kids.length) { finish(n); continue; }
-    for (const k of kids) open.push({ moves: [...n.moves, k.san], games: total(k), stats: k });
+    const all = total(n.res) || 1;
+    for (const k of kids) open.push({ moves: [...n.moves, k.san], games: total(k), frac: n.frac * Math.min(1, total(k) / all), stats: k });
   }
   return { rootGames, lines: out };
 }
@@ -253,8 +256,8 @@ export async function diverseTopLines(root: string[], explore: Explore, o: { lim
   const first = await explore(root);
   const rootGames = total(first);
   const minGames = Math.max(10, rootGames * 0.03);
-  type Node = { moves: string[]; games: number; stats: { white: number; draws: number; black: number } };
-  let frontier: Node[] = [{ moves: root, games: rootGames, stats: first }];
+  type Node = { moves: string[]; games: number; frac: number; stats: { white: number; draws: number; black: number } };
+  let frontier: Node[] = [{ moves: root, games: rootGames, frac: 1, stats: first }];
   const leaves: Node[] = [];
   let requests = 1;
   for (let depth = 0; depth < branchPlies && frontier.length; depth++) {
@@ -265,7 +268,8 @@ export async function diverseTopLines(root: string[], explore: Explore, o: { lim
       if (n.moves !== root) requests++;
       const kids = r.moves.filter(m => total(m) >= minGames).slice(0, 4);
       if (!kids.length) { leaves.push(n); continue; }
-      for (const k of kids) next.push({ moves: [...n.moves, k.san], games: total(k), stats: k });
+      const all = total(r) || 1;
+      for (const k of kids) next.push({ moves: [...n.moves, k.san], games: total(k), frac: n.frac * Math.min(1, total(k) / all), stats: k });
     }
     frontier = next;
   }
@@ -284,11 +288,11 @@ export async function diverseTopLines(root: string[], explore: Explore, o: { lim
   for (const n of chosen) {
     if (out.length >= limit) break;
     const t = total(n.stats);
-    const line = await extendLine({ moves: n.moves, games: n.games, share: pct(n.games, rootGames), whitePct: pct(n.stats.white, t), drawPct: pct(n.stats.draws, t), blackPct: pct(n.stats.black, t) }, explore, plies);
+    const line = await extendLine({ moves: n.moves, games: n.games, share: Math.round(n.frac * 100), whitePct: pct(n.stats.white, t), drawPct: pct(n.stats.draws, t), blackPct: pct(n.stats.black, t) }, explore, plies);
     const k = finalKey(line.moves);
     if (seen.has(k)) continue; // transposes into a line we already have
     seen.add(k);
     out.push(line);
   }
-  return { rootGames, lines: out.sort((a, b) => b.games - a.games) };
+  return { rootGames, lines: out.sort((a, b) => b.share - a.share || b.games - a.games) };
 }

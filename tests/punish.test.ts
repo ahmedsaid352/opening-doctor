@@ -21,9 +21,12 @@ describe('punish table', () => {
     expect(sharePct(whiteSide)).toBe(30);
     // 5.Bxd5 Qxd5 wins the piece back (fork trick): no material claimed
     expect(gainOf(whiteSide)).toEqual({ kind: 'edge', pawns: 3 });
-    // Caro-Kann 5.Nh4?? Qxh4: a knight, and White only gets a pawn back
+    // Caro-Kann 5.Nh4?? Qxh4: a free knight (the h5 pawn White takes 7 moves later is not part of it)
     const nh4 = entry('e4 c6 d4 d5 e5 Bf5 Nf3 e6'.split(' '), 'Nh4', 'Qxh4 Nc3 h5 Be2 Nd7 g3 Qd8 Bxh5'.split(' '), { e: 250 });
-    expect(gainOf(nh4)).toEqual({ kind: 'material', won: { n: 1 }, lost: { p: 1 } });
+    expect(gainOf(nh4)).toEqual({ kind: 'material', won: { n: 1 }, lost: {} });
+    // King's Gambit: White taking the f4 pawn back only evens the material
+    const kga = entry('e4 e5 f4 exf4 Nf3'.split(' '), 'Qe7', 'd4 d6 Bxf4 Nf6 Nc3'.split(' '), { e: 150 });
+    expect(gainOf(kga)).toEqual({ kind: 'material', won: { p: 1 }, lost: {}, back: true });
     // a gain the engine score does not back up is not claimed
     expect(gainOf({ ...nh4, e: 40 }).kind).toBe('edge');
     expect(gainOf(blackSide)).toEqual({ kind: 'edge', pawns: 2.5 });
