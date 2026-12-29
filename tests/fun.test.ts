@@ -36,9 +36,9 @@ describe('fun notes', () => {
     // an ordinary blunder the opponent let go
     const plain = line('rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2', ['Qg4', 'Nc6'], ['blunder', 'miss'], [['d7d5']], [-300, 40]);
     expect(funNote(plain, 0, 'white')).toBe('luckyBlunder');
-    // not the best punishment, but the opponent is still clearly winning: punished all the same, no note
-    const stillWinning = line('rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2', ['Qg4', 'Nc6'], ['blunder', 'miss'], [['d7d5']], [-600, 350]);
-    expect(funNote(stillWinning, 0, 'white')).toBeNull();
+    // another move just as strong as the punishment: punished, no note
+    const alsoPunished = line('rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2', ['Qg4', 'Nc6'], ['blunder', 'excellent'], [['d7d5']]);
+    expect(funNote(alsoPunished, 0, 'white')).toBeNull();
     // punished: no note
     const punished = line('rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2', ['Qg4', 'd5'], ['blunder', 'best'], [['d7d5']]);
     expect(funNote(punished, 0, 'white')).toBeNull();

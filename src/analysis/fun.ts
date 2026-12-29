@@ -3,16 +3,15 @@
 //   unprotected where the two queens attack each other. A blunder, but it often works in fast games.
 // - a blunder the opponent did not punish.
 import { Chess, type Square } from 'chess.js';
-import type { ReviewedMove } from './review';
+import type { ReviewedMove, ReviewClass } from './review';
 
 export type FunNote = 'horusWin' | 'horusLost' | 'luckyBlunder';
 
 /**
- * The blunder went unpunished only if, after the opponent's answer, they are no longer clearly better
- * (their score after the answer, from their side, at most this many centipawns). A weaker punishment
- * that still leaves them winning is not "lucky".
+ * Owner's rule: the blunder is "unpunished" when the opponent did not play the right punishment. An answer the
+ * engine rates as good as the punishment (another move just as strong) counts as the right one.
  */
-export const LUCKY_MAX_CP = 150;
+const PUNISHED: ReviewClass[] = ['brilliant', 'great', 'best', 'excellent'];
 
 const queenOf = (c: Chess, color: 'w' | 'b'): Square | null => {
   for (const row of c.board()) for (const p of row) if (p && p.type === 'q' && p.color === color) return p.square;
@@ -44,7 +43,7 @@ export function funNote(moves: ReviewedMove[], i: number, userColor: 'white' | '
     const theirQueen = queenOf(new Chess(reply.fenAfter), m.color === 'white' ? 'b' : 'w');
     if (next && theirQueen && next.uci.slice(2, 4) === theirQueen && new Chess(next.fenBefore).get(theirQueen as Square)?.type === 'q') return 'horusWin';
   }
-  // not punished: the answer was not the punishing move, and the position is roughly level again
-  if (reply.uci !== m.punishLine[0] && reply.afterCp <= LUCKY_MAX_CP) return 'luckyBlunder';
+  // not punished: the answer was not the punishing move (nor one just as strong)
+  if (reply.uci !== m.punishLine[0] && !PUNISHED.includes(reply.cls)) return 'luckyBlunder';
   return null;
 }
