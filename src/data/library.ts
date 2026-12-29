@@ -86,7 +86,7 @@ export const LIBRARY: LibOpening[] = [
   },
   {
     id: 'english', name: 'English Opening', nameAr: 'الافتتاح الإنجليزي', color: 'white', root: m('c4'),
-    idea: { en: 'White controls d5 from the side and plays a flexible, positional game.', ar: 'الأبيض بيسيطر على d5 من الجنب وبيلعب لعب مرن وتموضعي.' },
+    idea: { en: 'White controls d5 from the side and plays a flexible, positional game.', ar: 'الأبيض بيسيطر على d5 من الجنب وبيلعب لعب هادي ومرن، بيحسّن قطعه خطوة بخطوة.' },
     traps: [],
   },
   // ---------- Black ----------
@@ -141,7 +141,7 @@ export const LIBRARY: LibOpening[] = [
   },
   {
     id: 'kingsindian', name: "King's Indian Defense", nameAr: 'الدفاع الهندي الملكي', color: 'black', root: m('d4 Nf6 c4 g6'),
-    idea: { en: 'Black lets White take the centre, castles fast, then strikes with ...e5 or ...c5 and often attacks the king.', ar: 'الأسود بيسيب الأبيض ياخد النص، يبيّت بسرعة، وبعدين يضرب بـ ...e5 أو ...c5 وغالباً بيهاجم الملك.' },
+    idea: { en: 'Black lets White take the centre, castles fast, then strikes with ...e5 or ...c5 and often attacks the king.', ar: 'الأسود بيسيب الأبيض ياخد النص، يأمّن ملكه بالتبييت بسرعة، وبعدين يضرب بـ ...e5 أو ...c5 وغالباً بيهاجم الملك.' },
     traps: [],
   },
   {

@@ -81,6 +81,11 @@ export function gainOf(e: PunishEntry): Gain {
   const won: Partial<Record<Piece, number>> = {}, lost: Partial<Record<Piece, number>> = {};
   for (const x of caps) { const o = x.by === 'p' ? won : lost; o[x.piece] = (o[x.piece] ?? 0) + 1; }
   let value = 0;
+  // a knight for a bishop is an even trade too: "you win a bishop and a pawn for a knight" is just "you win a pawn"
+  for (const [x, y] of [['n', 'b'], ['b', 'n']] as [Piece, Piece][]) {
+    const both = Math.min(won[x] ?? 0, lost[y] ?? 0);
+    if (both) { won[x] = (won[x] ?? 0) - both; lost[y] = (lost[y] ?? 0) - both; }
+  }
   for (const k of Object.keys(VAL) as Piece[]) {
     const both = Math.min(won[k] ?? 0, lost[k] ?? 0);
     if (both) { won[k]! -= both; lost[k]! -= both; }

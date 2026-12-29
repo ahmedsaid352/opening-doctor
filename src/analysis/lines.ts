@@ -251,7 +251,7 @@ const finalKey = (moves: string[]) => { const c = new Chess(); for (const m of m
  * root (moves played in 3%+ of games), keep the most played branches that part ways early, then follow each
  * branch along its most played moves up to `plies`. Lines that transpose into the same position are dropped.
  */
-export async function diverseTopLines(root: string[], explore: Explore, o: { limit?: number; branchPlies?: number; plies?: number; maxRequests?: number } = {}): Promise<{ rootGames: number; lines: PopularLine[] }> {
+export async function diverseTopLines(root: string[], explore: Explore, o: { limit?: number; branchPlies?: number; plies?: number; maxRequests?: number; accept?: (moves: string[]) => boolean } = {}): Promise<{ rootGames: number; lines: PopularLine[] }> {
   const limit = o.limit ?? 5, branchPlies = o.branchPlies ?? 4, plies = o.plies ?? LINE_PLIES, maxReq = o.maxRequests ?? 30;
   const first = await explore(root);
   const rootGames = total(first);
@@ -277,7 +277,7 @@ export async function diverseTopLines(root: string[], explore: Explore, o: { lim
   const chosen: Node[] = [];
   for (const earlyOnly of [true, false]) {
     for (const c of cands) {
-      if (chosen.length >= limit * 2) break;
+      if (chosen.length >= limit * (o.accept ? 4 : 2)) break;
       if (chosen.includes(c)) continue;
       if (earlyOnly && chosen.some(x => commonPrefix(x.moves, c.moves) - root.length > branchPlies / 2)) continue;
       chosen.push(c);
@@ -291,6 +291,7 @@ export async function diverseTopLines(root: string[], explore: Explore, o: { lim
     const line = await extendLine({ moves: n.moves, games: n.games, share: Math.round(n.frac * 100), whitePct: pct(n.stats.white, t), drawPct: pct(n.stats.draws, t), blackPct: pct(n.stats.black, t) }, explore, plies);
     const k = finalKey(line.moves);
     if (seen.has(k)) continue; // transposes into a line we already have
+    if (o.accept && !o.accept(line.moves)) continue; // ends in another opening (a transposition)
     seen.add(k);
     out.push(line);
   }

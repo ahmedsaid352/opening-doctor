@@ -52,6 +52,12 @@ export class UciEngine {
         const p = parseInfo(l);
         if (p) lines.set(p.multipv, p);
       });
+      // a clean hash for every search: what earlier searches left in it changes the result, so the same position
+      // could get a different verdict on another visit or on another engine of the pool
+      const ready = this.waitFor(l => l === 'readyok');
+      this.port.send('ucinewgame');
+      this.port.send('isready');
+      await ready;
       this.port.send(`position fen ${fen}`);
       this.port.send(`go nodes ${nodes}`);
       await done;

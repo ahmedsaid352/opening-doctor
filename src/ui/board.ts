@@ -1,3 +1,4 @@
+import { t } from './i18n';
 // Chess board: tap-to-move and drag, legal-move dots, arrows, square highlights and move badges.
 // Never mirrors in right-to-left layouts.
 import { sound } from './sound';
@@ -37,7 +38,7 @@ export class Board {
     this.el.className = 'board';
     this.el.dir = 'ltr';
     this.el.setAttribute('role', 'grid');
-    this.el.setAttribute('aria-label', o.label ?? 'Chess board');
+    this.el.setAttribute('aria-label', o.label ?? t().boardLabel);
     for (let i = 0; i < 64; i++) this.el.appendChild(document.createElement('div'));
     this.svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
     this.svg.setAttribute('viewBox', '0 0 8 8');
@@ -105,7 +106,7 @@ export class Board {
         + (targets.has(name as Square) ? (p ? ' cap' : ' dot') : '');
       d.dataset.sq = name;
       d.setAttribute('role', 'gridcell');
-      d.setAttribute('aria-label', p ? `${name} ${p.color === 'w' ? 'white' : 'black'} ${p.type}` : name);
+      d.setAttribute('aria-label', p ? t().sqLabel(name, p.color === 'w', p.type) : name);
       d.innerHTML = p ? `<img alt="" draggable="false" src="${pieceUrl(p.color, p.type)}">` : '';
       if (c === 0) d.insertAdjacentHTML('beforeend', `<span class="coord rank">${name[1]}</span>`);
       if (r === 7) d.insertAdjacentHTML('beforeend', `<span class="coord file">${name[0]}</span>`);

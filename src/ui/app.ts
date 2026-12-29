@@ -28,6 +28,7 @@ import { listenLichessLogin, startLichessLogin } from '../platform/lichessLogin'
 import { httpGet, isNative } from '../platform/native';
 import { KEYS, load, remove, save } from '../platform/storage';
 import { classify, type OpeningStat } from '../stats/openings';
+import { explainMove } from '../analysis/moveIdeas';
 import { Board, type Arrow } from './board';
 import { defaultLang, getLang, setLang, t, type Lang } from './i18n';
 
@@ -62,7 +63,7 @@ const openingName = (name: string) => {
 /** an opening name in running text: its own direction (Arabic or Latin) */
 const nm = (name: string, theirs = false) => `<bdi>${esc(theirs ? t().vsOpening(openingName(name)) : openingName(name))}</bdi>`;
 /** Escaped text with every chess move kept left-to-right (needed inside Arabic sentences). */
-const rich = (s: string) => esc(s).replace(MOVE_RE, x => `<bdi dir="ltr">${x}</bdi>`);
+const rich = (s: string) => esc(s).replace(MOVE_RE, x => `<bdi dir="ltr" class="mv">${x}</bdi>`);
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 
 let profile: Profile = { site: 'chesscom', username: '', count: 30, timeClass: 'all' };
@@ -236,11 +237,22 @@ async function judgeAt(fenBefore: string, uci: string): Promise<ReviewedMove | n
 const GOODISH: ReviewClass[] = ['brilliant', 'great', 'best', 'excellent', 'book'];
 const noteCls = (c: string) => (c === 'ok' ? t().notBestMove : t().cls[c as ReviewClass] ?? c);
 /** A short verdict under the board: badge, move, class and one line of why (and the punishment when bad). */
-function verdictHtml(cls: ReviewClass, san: string, m?: ReviewedMove): string {
+function verdictHtml(cls: ReviewClass, san: string, m?: ReviewedMove, why?: string): string {
   const T = t();
   const bad = BAD.includes(cls);
   return `<div class="verdict cls-edge-${cls}"><p class="mc-head">${clsBadge(cls)}<b>${ltr(san)}</b> <span>${esc(T.cls[cls])}</span></p>
-    <p class="mc-why">${esc(T.clsWhy[cls])}</p>${m && bad ? `<p class="mc-punish">${esc(punishText(m))}</p>` : ''}</div>`;
+    <p class="mc-why">${rich(why ?? T.clsWhy[cls])}</p>${m && bad ? `<p class="mc-punish">${esc(punishText(m))}</p>` : ''}</div>`;
+}
+/** "A known move: it brings out a knight and attacks the pawn on e5." for a move of a line we teach. */
+function ideaText(cls: ReviewClass, fen: string, san: string, prevSan?: string, prevFen?: string): string | undefined {
+  if (cls !== 'book' && cls !== 'best') return undefined;
+  const T = t();
+  let prev: { to: string; captured?: boolean } | undefined;
+  if (prevSan && prevFen) { try { const pm = new Chess(prevFen).move(prevSan); prev = { to: pm.to, captured: !!pm.captured }; } catch { /* none */ } }
+  const ideas = explainMove(fen, san, prev).map(i => T.idea(i, k => T.piece(k, 1))).filter(Boolean);
+  if (!ideas.length) return undefined;
+  const list = ideas.join(T.and);
+  return cls === 'book' ? T.ideaBook(list) : T.ideaBest(list);
 }
 /** Class of a move that is in the line we teach: book when the book knows it, else best. */
 const lineCls = (fenBefore: string, san: string): ReviewClass => (isBookMove(positionKey(fenBefore), san) ? 'book' : 'best');
@@ -357,7 +369,7 @@ async function runAnalysis() {
     updateProgress({ step: 'engine' });
     const first = new UciEngine(workerPort());
     engines.push({ e: first, busy: 0 });
-    await first.init();
+    await first.init(16);
     const nps = await first.calibrate();
     // the same search size every run, so saved results are reused when a run is repeated or was cut short
     const nodes = await stableNodes(nps);
@@ -396,8 +408,22 @@ async function runAnalysis() {
         : e.code === 'blocked' ? esc(T.errBlocked) : e.code === 'rate-limited' ? esc(T.errRate)
         : e.message === 'none' ? esc(T.errNone) : esc(T.errNet);
     } else notice = esc(T.errNet);
-    stack = report ? ['report', 'onboard'] : ['onboard'];
-    render();
+    const keepReport = report && (e as Error).name !== 'AbortError' && !(e instanceof FetchError && (e.code === 'user-not-found' || e.code === 'needs-lichess-login'));
+    if (keepReport) {
+      // no network (or the site is busy): stay on the last report and offer a retry, instead of the start form
+      const msg = notice.replace(/<[^>]+>/g, '');
+      notice = '';
+      stack = ['report'];
+      render();
+      document.querySelector('.toast')?.remove();
+      document.body.insertAdjacentHTML('beforeend', `<div class="toast" role="alert"><span>${esc(msg)}</span><button class="ghost-btn" data-toast="retry">${esc(T.retry)}</button><button class="icon-btn" data-toast="x" aria-label="${esc(T.close)}">×</button></div>`);
+      const el = document.querySelector<HTMLElement>('.toast')!;
+      el.querySelector<HTMLElement>('[data-toast="retry"]')!.onclick = () => { el.remove(); void runAnalysis(); };
+      el.querySelector<HTMLElement>('[data-toast="x"]')!.onclick = () => el.remove();
+    } else {
+      stack = report ? ['report', 'onboard'] : ['onboard'];
+      render();
+    }
   } finally {
     void save(KEYS.running, false);
     void keepAwake(false);
@@ -447,7 +473,7 @@ function gameRow(g: GameRecord): string {
   return `<li><button class="game-row" data-game="${esc(g.id)}">
     <span class="res res-${g.outcome}" aria-label="${esc(T[g.outcome])}" title="${esc(T[g.outcome])}">${resultLetter(g)}</span>
     <span class="gr-main"><b>${esc(T.vs(oppName(g)))}${g.opponentRating ? ` ${ltr(`(${g.opponentRating})`)}` : ''}</b>
-      <small>${[openingName(st?.opening || classify(g.moves)?.family || ''), g.userColor === 'white' ? T.white : T.black, date].filter(Boolean).map(x => `<bdi>${esc(x)}</bdi>`).join(' · ')}</small>
+      <small>${[openingName(st?.opening || classify(g.moves)?.family || ''), g.userColor === 'white' ? T.white : T.black, T[g.timeClass], g.userRating ? T.yourRating(g.userRating) : '', date].filter(Boolean).map(x => `<bdi>${esc(x)}</bdi>`).join(' · ')}</small>
       ${st && st.mistakes + st.blunders ? `<small class="warn-text">${esc(T.openingErrors(st.mistakes, st.blunders))}</small>` : ''}
       <small class="gr-status"></small></span>
     <span class="gr-go" aria-hidden="true"><svg viewBox="0 0 24 24" class="flip"><path d="M9 5l7 7-7 7"/></svg></span>
@@ -506,8 +532,6 @@ function renderReport() {
         <div class="chips">${chip(T.practiseOpening, 'train', `data-leak="${i + 1}"`)}${chip(T.whyNotMine(l.played), 'why', `data-why="${esc(l.drillId)}"`, 'warn')}</div></li>`).join('')}</ul>
     </section>` : ''}` : ''}
     ${leak ? '' : tactics}
-    ${openingTable('white')}
-    ${openingTable('black')}
     <section class="block punish-block" id="punish-mine" hidden></section>
     <section class="block drills-today">
       <h3>${esc(T.drillsToday)} <span class="count">${ltr(todays.length)}</span></h3>
@@ -523,6 +547,8 @@ function renderReport() {
     </section>` : ''}
     <details class="more-details" ${leak || hero ? "" : "open"}>
     <summary><span class="md-text">${esc(T.moreDetails)}<small>${esc(T.moreDetailsSub)}</small></span></summary>
+    ${openingTable('white')}
+    ${openingTable('black')}
     ${leak ? tactics : ''}
     <section class="block blunder">
       <h3>${esc(T.blunderTitle)}</h3>
@@ -819,7 +845,7 @@ const load_token = () => load<string | null>(KEYS.lichessToken, null);
 /** A game analysis: free the first time, then one rewarded ad per game that was never analysed. */
 async function openReview(id: string) {
   const T = t();
-  const start = () => { reviewId = id; reviewPly = 0; go('review'); };
+  const start = () => { reviewId = id; reviewPly = 0; reviewJump = true; go('review'); };
   if (reviews.has(id) || jobs.has(id)) { start(); return; }
   if (await freeReviewLeft()) { await useFreeReview(); start(); return; }
   const my = epoch;
@@ -922,6 +948,8 @@ function saveReviews() {
 }
 let reviewId = '';
 let reviewPly = 0;
+/** a review just opened: start at the user's first real mistake instead of move 0 */
+let reviewJump = false;
 
 
 /**
@@ -968,6 +996,9 @@ function renderReview() {
   }
 
   const userIsWhite = g.userColor === 'white';
+  // the user's own mistakes: shown as chips that jump to them
+  const keyMoves = rv.moves.filter(m => m.color === g.userColor && (m.cls === 'mistake' || m.cls === 'blunder' || m.cls === 'miss')).slice(0, 8);
+  if (reviewJump) { reviewJump = false; if (keyMoves[0]) reviewPly = keyMoves[0].ply; }
   root.innerHTML = `
   ${topbar(title, true)}
   <main class="review">
@@ -982,6 +1013,7 @@ function renderReview() {
       </nav>
       <div class="movestrip" dir="ltr">${rv.moves.map(m => `${m.color === 'white' ? `<span class="n">${m.moveNumber}.</span>` : ''}<button class="mv cls-t-${m.cls}" data-ply="${m.ply}">${esc(m.san)}${BAD.includes(m.cls) || m.cls === 'brilliant' || m.cls === 'great' ? `<sup>${esc(CLASS_SYMBOL[m.cls])}</sup>` : ''}</button>`).join('')}</div>
     </div>
+    ${keyMoves.length ? `<div class="key-moves"><span class="small">${esc(T.keyMoments)}</span>${keyMoves.map(m => `<button class="chip warn" data-ply="${m.ply}"><bdi dir="ltr">${esc(`${m.moveNumber}${m.color === 'white' ? '.' : '...'}${m.san}${CLASS_SYMBOL[m.cls]}`)}</bdi></button>`).join('')}</div>` : ''}
     <div id="rv-card"></div>
     <section class="block summary">
       <table class="sum"><thead><tr><th></th><th>${esc(userIsWhite ? `${T.white} (${T.you})` : T.white)}</th><th>${esc(!userIsWhite ? `${T.black} (${T.you})` : T.black)}</th></tr></thead>
@@ -1279,7 +1311,9 @@ function renderLines() {
     const card = (l: PopularLine, i: number, from: number) => {
       const fit = lineFit(l, from, games, o.color);
       const ms = ownM[i];
+      const tag = classify(l.moves), lname = tag ? (tag.variation ? tag.variation.split(', ').slice(0, 2).join(', ') : tag.name) : '';
       return `<li class="card line-card">
+          ${lname ? `<p class="line-name"><bdi dir="ltr">${esc(lname)}</bdi></p>` : ''}
           <p class="line-moves" dir="ltr"><span class="root">${esc(formatLine(l.moves).split(' ').slice(0, from).join(' '))}</span> ${esc(formatLine(l.moves).split(' ').slice(from).join(' '))}</p>
           ${l.games ? `<p class="small">${esc(T.lineStats(l.share, l.whitePct, l.drawPct, l.blackPct))}</p>` : ''}
           <p class="small">${esc(T.yourFit(fit.games, fit.full))}</p>
@@ -1344,7 +1378,7 @@ function renderLine() {
     return trap && c !== 'book' && i < trap.blunder ? null : c;
   };
   const sanAt = (i: number) => `${Math.floor(i / 2) + 1}${i % 2 ? '...' : '.'}${moves[i]}`;
-  const verdictAt = (i: number) => { const c = clsAt(i); return c ? verdictHtml(c, sanAt(i)) : ''; };
+  const verdictAt = (i: number) => { const c = clsAt(i); return c ? verdictHtml(c, sanAt(i), undefined, ideaText(c, fens[i], moves[i], moves[i - 1], fens[i - 1])) : ''; };
   const badgeAt = (i: number) => { const c = clsAt(i); if (c) board.setBadge({ sq: ucis[i].slice(2, 4), cls: c, label: CLASS_SYMBOL[c] }); };
   const course = sel.tasks.length > 1;
   const isLast = sel.idx + 1 >= sel.tasks.length;
@@ -1489,9 +1523,15 @@ function renderLine() {
       const san = m?.san ?? uciToSan(fen, uci) ?? uci;
       if (m) board.setBadge({ sq: m.uci.slice(2, 4), cls: m.cls, label: CLASS_SYMBOL[m.cls] });
       board.setMarks([[uci.slice(2, 4), good ? 'good' : 'bad']]);
-      const head = !m ? `<p class="wrong">${esc(T.lineWrong(san))}</p>`
-        : good && m.cls === 'book' ? `<p class="hint-msg">${esc(T.lineOtherBook(san))}</p>`
-        : good ? `<p class="hint-msg">${esc(T.lineAlsoGood(san, T.cls[m.cls]))}</p>`
+      // a book move: another line of the same opening (Karpov 4...Nd7 in the Caro-Kann), or a real change of opening
+      const otherBook = () => {
+        const now = classify([...moves.slice(0, here), san]), was = classify(moves.slice(0, here + 1));
+        return !now || !was || now.family === was.family || now.family === lineSel?.name
+          ? T.lineOtherBook(san, now?.variation ? now.variation.split(',')[0] : '') : T.lineOtherOpening(san);
+      };
+      const head = !m ? `<p class="wrong">${rich(T.lineWrong(san))}</p>`
+        : good && m.cls === 'book' ? `<p class="hint-msg">${rich(otherBook())}</p>`
+        : good ? `<p class="hint-msg">${rich(T.lineAlsoGood(san, T.cls[m.cls]))}</p>`
         : `<p class="wrong">${esc(T.lineNotIt(san, T.cls[m.cls]))}</p>${moveCard(m)}`;
       const answer = wrongHere >= 3 ? `<p class="hint-msg">${rich(T.playTheAnswer(moves[here]))}</p>` : '';
       msg.innerHTML = head + answer;
@@ -1824,5 +1864,13 @@ export async function start() {
   else {
     // the phone's back gesture: one screen back (go() made a history entry for every screen)
     addEventListener('popstate', () => { back(); });
+    // desktop: arrow keys step through the moves of a review or a line (forward is always the right arrow, like a chess board)
+    addEventListener('keydown', e => {
+      const tgt = e.target as HTMLElement;
+      if (e.altKey || e.ctrlKey || e.metaKey || /^(INPUT|SELECT|TEXTAREA)$/.test(tgt.tagName)) return;
+      const sel = ({ ArrowRight: '[data-step="next"], [data-k="1"]', ArrowLeft: '[data-step="prev"], [data-k="-1"]', Home: '[data-step="first"]', End: '[data-step="last"]' } as Record<string, string>)[e.key];
+      const btn = sel ? root.querySelector<HTMLButtonElement>(sel) : null;
+      if (btn && !btn.disabled) { e.preventDefault(); btn.click(); }
+    });
   }
 }

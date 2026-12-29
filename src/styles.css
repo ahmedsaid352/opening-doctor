@@ -54,7 +54,7 @@ button, input, select { font: inherit; color: inherit; }
 :focus-visible { outline: 3px solid var(--amber); outline-offset: 2px; }
 a { color: var(--teal); }
 bdi { unicode-bidi: isolate; }
-bdi[dir="ltr"] { white-space: nowrap; } /* a move like 5...Qxh4 must never break across lines */
+bdi.mv { white-space: nowrap; } /* a single move like 5...Qxh4 must never break across lines */
 [hidden] { display: none !important; }
 
 .topbar {
@@ -404,3 +404,27 @@ main.games .who { margin-block: 12px; }
 .arrow-key span { inline-size: 20px; block-size: 0; border-block-start: 3px solid var(--teal); border-radius: 2px; }
 .arrow-key .k-played { border-block-start: 3px dashed var(--verm); }
 .arrow-key span + * { margin-inline-end: 8px; }
+.line-name { font-weight: 600; margin: 0 0 4px; }
+
+/* contrast (WCAG AA): board coordinates, amber/orange badges, result badges, eval number */
+.coord { font-size: 12px; font-weight: 700; opacity: 1; }
+.sq.light .coord { color: #3E5550; } .sq.dark .coord { color: #FFFFFF; }
+.cls-inaccuracy.sq-badge, .badge.cls-inaccuracy, .cls-mistake.sq-badge, .badge.cls-mistake { color: #1D2B3A; }
+.res-win { background: #2F7A3C; } .res-draw { background: #5F6B66; }
+.evalbar { inline-size: 24px; }
+.evalbar span { font-size: 10px; font-weight: 700; writing-mode: horizontal-tb; transform: none; letter-spacing: -.3px; }
+.key-moves { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 10px 0 0; }
+.key-moves .chip { min-block-size: 36px; padding-inline: 10px; }
+table.sum td, table.sum thead th { text-align: center; }
+
+/* desktop: board in a sticky column on one side, the text beside it */
+@media (min-width: 1000px) {
+  #app { max-inline-size: 1080px; }
+  .tabbar, .thumbbar { max-inline-size: 1080px; margin-inline: auto; }
+  main:not(.review):not(.line):not(.drill):not(.explore) { max-inline-size: 760px; margin-inline: auto; }
+  main.review, main.line, main.drill, main.explore { display: grid; grid-template-columns: minmax(0, 500px) minmax(0, 1fr); column-gap: 32px; align-items: start; }
+  main.review > *, main.line > *, main.drill > *, main.explore > * { grid-column: 2; }
+  main.review > .rv-sticky, main.line > #ln-board, main.drill > #drill-board, main.explore > #ex-board {
+    grid-column: 1; grid-row: 1 / span 30; position: sticky; inset-block-start: 80px; margin-inline: 0; border: 0;
+  }
+}

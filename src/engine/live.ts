@@ -45,7 +45,7 @@ async function saved(): Promise<EvalCache> {
 export function liveEngine(): Promise<Live> {
   return (live ??= (async () => {
     const engine = new UciEngine(workerPort());
-    await engine.init();
+    await engine.init(16); // the same hash size as the pool's engines, so every engine gives the same answer
     // measure the device only the first time
     const known = await load<Nodes | null>(KEYS.nodes, null);
     const nodes = known?.passA ? known : await stableNodes(await engine.calibrate());

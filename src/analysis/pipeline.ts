@@ -140,12 +140,18 @@ export async function analyseMoves(moves: UserMove[], o: AnalyseOptions): Promis
     const playedIsBest = best?.pv[0] === m.uci;
     const loss = playedIsBest ? 0 : Math.max(0, winPct(bestCp) - winPct(afterCp));
     const cls = classifyLoss(loss, m.book);
-    const bestUci = best?.pv[0] ?? m.uci;
-    const accepted = pre.lines.filter(l => l.pv[0] && winPct(l.cp) >= winPct(bestCp) - ACCEPT_WITHIN).map(l => l.pv[0]);
+    const close = pre.lines.filter(l => l.pv[0] && winPct(l.cp) >= winPct(bestCp) - ACCEPT_WITHIN);
+    // the move we teach: among the moves about as good as the best, a known (book) move, and never an odd-looking
+    // engine move (walking the king, an early queen trip) when a natural one is just as good
+    const sanOf = (l: { pv: string[] }) => uciLineToSan(m.fenBefore, [l.pv[0]])[0] ?? '';
+    const odd = (san: string) => /^K[a-h]/.test(san) || (m.moveNumber <= 10 && /^Q/.test(san));
+    const shown = close.find(l => isBookMove(m.keyBefore, sanOf(l))) ?? (best && odd(sanOf(best)) ? close.find(l => !odd(sanOf(l))) : undefined) ?? best;
+    const bestUci = shown?.pv[0] ?? m.uci;
+    const accepted = close.map(l => l.pv[0]);
     if (!accepted.includes(bestUci)) accepted.unshift(bestUci);
     return {
       ...m, loss: Math.round(loss * 10) / 10, cls, bestUci, bestSan: uciLineToSan(m.fenBefore, [bestUci])[0] ?? '',
-      pv: best?.pv ?? [], replyUci: post.lines[0]?.pv[0], accepted, facts: [], deep,
+      pv: shown?.pv ?? [], replyUci: post.lines[0]?.pv[0], accepted, facts: [], deep,
     };
   };
 

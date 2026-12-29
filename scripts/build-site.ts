@@ -119,6 +119,10 @@ const crumbs = (l: Lang, items: [string, string][]) => ({
   itemListElement: items.map(([name, path], i) => ({ '@type': 'ListItem', position: i + 1, name, item: SITE + path })),
 });
 
+const lineName = (moves: string[]) => {
+  const tag = classify(moves);
+  return tag ? (tag.variation ? tag.variation.split(', ').slice(0, 2).join(', ') : tag.name).replace(/[<>&]/g, '') : '';
+};
 function openingPage(o: LibOpening, l: Lang): string {
   const T = S[l], name = nameOf(o, l), idea = libText(o.idea, l), key = o.root.join(' ');
   const res = (LIB_LINES as unknown as Record<string, LinesResult>)[key];
@@ -134,7 +138,7 @@ function openingPage(o: LibOpening, l: Lang): string {
 <p>${richText(idea)}</p>
 <p class="sub">${T.starts} <span class="moves">${mv(formatLine(o.root))}</span></p>
 <a class="cta" href="${app}">${esc(T.cta(name))}</a>
-${lines.length ? `<h2>${T.lines}</h2><p class="sub">${T.linesSub}</p><ol>${lines.map(x => `<li><span class="moves">${mv(formatLine(x.moves))}</span>${x.games ? `<br><small>${x.share < 1 ? (l === 'ar' ? 'أقل من ' : '&lt;') + pc(1) : pc(x.share)} ${T.games} · ${T.white} ${pc(x.whitePct)} · ${T.draw} ${pc(x.drawPct)} · ${T.black} ${pc(x.blackPct)}</small>` : ''}</li>`).join('')}</ol>` : ''}
+${lines.length ? `<h2>${T.lines}</h2><p class="sub">${T.linesSub}</p><ol>${lines.map(x => `<li>${lineName(x.moves) ? `<b dir="ltr">${lineName(x.moves)}</b><br>` : ''}<span class="moves">${mv(formatLine(x.moves))}</span>${x.games ? `<br><small>${x.share < 1 ? (l === 'ar' ? 'أقل من ' : '&lt;') + pc(1) : pc(x.share)} ${T.games} · ${T.white} ${pc(x.whitePct)} · ${T.draw} ${pc(x.drawPct)} · ${T.black} ${pc(x.blackPct)}</small>` : ''}</li>`).join('')}</ol>` : ''}
 ${o.traps.length ? `<h2>${T.traps}</h2>${o.traps.map(tr => `<div class="card"><h3>${esc(libText(tr.name, l))}</h3><p class="moves">${mv(formatLine(tr.moves))}</p><p>${richText(libText(tr.idea, l))}</p></div>`).join('')}` : ''}
 ${mistakes.length ? `<h2>${T.mistakes}</h2><p class="sub">${esc(T.mistakesSub(table.games))}</p>${mistakes.map(e => `<div class="card"><p class="moves">${mv(formatLine([...e.p, e.m]))}</p><p>${richText(mistakeText(e, l))}</p></div>`).join('')}` : ''}
 <a class="cta" href="${app}">${esc(T.cta(name))}</a>
