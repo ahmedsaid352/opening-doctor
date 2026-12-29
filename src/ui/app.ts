@@ -10,7 +10,7 @@ import { analyseMoves, extractUserMoves, type Progress } from '../analysis/pipel
 import { fullLine, gainOf, loadPunish, mistakesOnLine, rank, punisherOf, punishForOpening, punishInGames, punishNow, sharePct, type PunishEntry, type PunishInGames } from '../analysis/punish';
 import { libText, LIBRARY, MOVE_RE, type LibOpening } from '../data/library';
 import LIB_LINES from '../data/libLines.json';
-import { BAD, CLASS_SYMBOL, judgeMove, lineMaterial, reviewGame, REVIEW_CLASSES, type GameReview, type ReviewClass, type ReviewedMove } from '../analysis/review';
+import { BAD, CLASS_SYMBOL, judgeMove, lineTrade, reviewGame, REVIEW_CLASSES, type GameReview, type ReviewClass, type ReviewedMove } from '../analysis/review';
 import { APP_VERSION, PRIVACY_URL, SOURCE_URL } from '../config';
 import { idbCache, memoryCache } from '../engine/cache';
 import { liveEval, liveEvalNodes, liveNodes, livePoolCount, poolSize, stableNodes, warmPool } from '../engine/live';
@@ -182,21 +182,33 @@ const on = (sel: string, fn: () => void) => { const el = $(sel); if (el) el.oncl
 function moverOf(m: ReviewedMove): 'w' | 'b' { return m.color === 'white' ? 'w' : 'b'; }
 
 /** "If you play it, your opponent wins a piece" / mates / position gets worse. */
+/**
+ * What is won (or lost) in words: "the queen for a bishop" when one piece goes for one, "the queen" when nothing comes back,
+ * else the net amount ("two pawns", "material worth 6 pawns").
+ */
+function tradeText(gone: string[], back: string[], net: number): string {
+  const T = t();
+  if (gone.length === 1 && back.length === 0) return T.pieceName(gone[0]);
+  if (gone.length === 1 && back.length === 1) return T.pieceFor(T.pieceName(gone[0]), T.pieceName(back[0]));
+  // several pieces change hands: never name one piece for a sum (6 is not "a rook"); pawns stay pawns
+  return net < 3 ? T.material(net) : T.materialWorth(net);
+}
+
 /** `them`: the move was the opponent's (in a game review), so the sentences talk about them. */
 function punishText(m: ReviewedMove, them = false): string {
   const T = t(), S = them ? T.them : T;
   const me = moverOf(m);
   if (m.mateAfter !== undefined && (me === 'w' ? m.mateAfter < 0 : m.mateAfter > 0)) return S.punishMate(Math.abs(m.mateAfter));
-  const d = lineMaterial(m.fenAfter, m.punishLine, me);
-  if (d <= -1) return S.punishMaterial(T.material(-d));
+  const tr = lineTrade(m.fenAfter, m.punishLine, me);
+  if (tr.net <= -1) return S.punishMaterial(tradeText(tr.lost, tr.won, -tr.net));
   return S.punishPosition(Math.round(winPct(m.afterCp)));
 }
 
 function bestText(m: ReviewedMove, them = false): string {
   const T = t(), S = them ? T.them : T;
   if (m.bestMate) return S.bestMate(m.bestMate);
-  const d = lineMaterial(m.fenBefore, m.bestLine, moverOf(m));
-  if (d >= 1) return S.bestMaterial(T.material(d));
+  const tr = lineTrade(m.fenBefore, m.bestLine, moverOf(m));
+  if (tr.net >= 1) return S.bestMaterial(tradeText(tr.won, tr.lost, tr.net));
   return S.bestPosition(Math.round(winPct(m.bestCp)));
 }
 

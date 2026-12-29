@@ -99,6 +99,36 @@ export function lineMaterial(fen: string, pv: string[], forColor: 'w' | 'b', pli
   return last - start;
 }
 
+/**
+ * What is really traded along a line (same stopping point as lineMaterial): the pieces `forColor` loses and wins,
+ * with equal values cancelled out (a knight for a bishop is even). So a queen lost for a bishop reads as that,
+ * not as "a rook" (the net 6).
+ */
+export function lineTrade(fen: string, pv: string[], forColor: 'w' | 'b', plies = 8): { net: number; lost: PieceSymbol[]; won: PieceSymbol[] } {
+  const c = new Chess(fen);
+  const moves: Move[] = [];
+  for (const u of pv.slice(0, plies)) {
+    try { moves.push(c.move({ from: u.slice(0, 2), to: u.slice(2, 4), promotion: u[4] as PieceSymbol | undefined })); } catch { break; }
+  }
+  // stop where lineMaterial settles: after the last move that is not followed by a capture
+  let end = -1;
+  for (let i = 0; i < moves.length; i++) if (!moves[i + 1]?.captured) end = i;
+  const lost: PieceSymbol[] = [], won: PieceSymbol[] = [];
+  for (let i = 0; i <= end; i++) {
+    const m = moves[i];
+    if (m.captured) (m.color === forColor ? won : lost).push(m.captured);
+    if (m.promotion) (m.color === forColor ? won : lost).push(m.promotion); // a new queen counts as won (minus the pawn below)
+    if (m.promotion) (m.color === forColor ? lost : won).push('p');
+  }
+  // cancel equal values (knight for bishop, rook for rook...)
+  for (let i = lost.length - 1; i >= 0; i--) {
+    const j = won.findIndex(w => VALUE[w] === VALUE[lost[i]]);
+    if (j >= 0) { won.splice(j, 1); lost.splice(i, 1); }
+  }
+  const sum = (xs: PieceSymbol[]) => xs.reduce((a, x) => a + VALUE[x], 0);
+  return { net: sum(won) - sum(lost), lost, won };
+}
+
 export interface ReviewedMove {
   ply: number; moveNumber: number; color: 'white' | 'black'; san: string; uci: string;
   fenBefore: string; fenAfter: string;
