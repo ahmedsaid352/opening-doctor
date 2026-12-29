@@ -48,7 +48,6 @@ body {
   margin: 0; background: var(--mist); color: var(--ink); font: 400 16px/1.5 var(--font);
   padding-block-end: env(safe-area-inset-bottom);
 }
-body.has-banner { padding-block-end: calc(64px + env(safe-area-inset-bottom)); }
 #app { max-inline-size: 560px; margin-inline: auto; min-block-size: 100dvh; }
 button, input, select { font: inherit; color: inherit; }
 :focus-visible { outline: 3px solid var(--amber); outline-offset: 2px; }
@@ -354,7 +353,6 @@ table.sum .badge { min-inline-size: 22px; block-size: 22px; font-size: 11px; }
 .tab svg { inline-size: 22px; block-size: 22px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .tab.on { color: var(--teal); }
 body.has-tabs main { padding-block-end: 88px; }
-body.has-tabs.has-banner main { padding-block-end: 150px; }
 
 /* the rewarded-ad question and the dev stand-in ad */
 .ad-gate, .fake-ad { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; background: rgb(0 0 0 / .45); padding: 20px; }

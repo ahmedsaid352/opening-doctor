@@ -23,7 +23,7 @@ import { FetchError, type Color, type GameRecord, type Site, type TimeClass } fr
 import { sanSound, setSoundOn, soundOn } from './sound';
 import { ANONYMOUS } from '../fetch/lichess';
 import { keepAwake } from '../platform/awake';
-import { freeReviewLeft, initAds, isTestAds, lastAdError, maybeInterstitialOnAnalyze, privacyOptionsAvailable, setBanner, showPrivacyOptions, showRewarded, useFreeReview } from '../platform/ads';
+import { freeReviewLeft, initAds, isTestAds, lastAdError, privacyOptionsAvailable, showPrivacyOptions, showRewarded, useFreeReview } from '../platform/ads';
 import { listenLichessLogin, startLichessLogin } from '../platform/lichessLogin';
 import { httpGet, isNative } from '../platform/native';
 import { KEYS, load, remove, save } from '../platform/storage';
@@ -112,8 +112,6 @@ function render() {
   clearBoards();
   const s = stack[stack.length - 1];
   window.scrollTo(0, 0);
-  void setBanner(s === 'report' && stack.length === 1);
-  document.body.classList.toggle('has-banner', isNative() && s === 'report' && stack.length === 1);
   ({
     onboard: renderOnboard, progress: renderProgress, report: renderReport, drill: renderDrill, mistakes: renderMistakes, settings: renderSettings,
     about: renderAbout, games: renderGames, review: renderReview, explore: renderExplore, lines: renderLines, line: renderLine,
@@ -364,7 +362,6 @@ async function runAnalysis() {
   void keepAwake(true);
   abort = new AbortController();
   const signal = abort.signal;
-  await maybeInterstitialOnAnalyze();
   // several engines at once (2-3 on phones with enough cores): the positions are spread over them
   const engines: { e: UciEngine; busy: number }[] = [];
   try {
