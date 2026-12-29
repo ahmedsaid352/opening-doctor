@@ -323,7 +323,7 @@ function renderOnboard() {
     if (!/^[A-Za-z0-9_-]{2,30}$/.test(user)) { notice = esc(t().errUser); render(); return; }
     notice = '';
     void save(KEYS.profile, profile);
-    void runAnalysis();
+    gatedRun();
   };
 }
 
@@ -354,6 +354,14 @@ const updateProgress = (patch: Partial<typeof progressState>) => {
   progressState = { ...progressState, ...patch };
   if (stack[stack.length - 1] === 'progress') renderProgress();
 };
+
+/** A run of the openings report already went through the ad gate (kept until it finishes: a retry after an error is free). */
+let runCredit = false;
+/** The Analyze and "check new games" buttons: through the ad gate, unless this run was already paid for. */
+function gatedRun() {
+  if (runCredit) { void runAnalysis(); return; }
+  void adGate('report', () => { runCredit = true; void runAnalysis(); });
+}
 
 async function runAnalysis() {
   progressState = { step: 'fetch', games: 0, done: 0, total: 0, eta: null };
@@ -402,6 +410,7 @@ async function runAnalysis() {
     report = rep;
     games = fetched;
     await save(KEYS.report, rep);
+    runCredit = false; // done: the next run is a new one
     await save(KEYS.games, fetched);
     stack = ['report'];
     render();
@@ -610,7 +619,7 @@ function renderReport() {
   $('[data-act="drills"]')?.addEventListener('click', () => openDrills(todays));
   on('[data-act="mistakes"]', () => go('mistakes'));
   on('[data-act="games"]', () => go('games'));
-  on('[data-act="rerun"]', () => void runAnalysis());
+  on('[data-act="rerun"]', () => gatedRun());
   on('[data-act="change"]', () => go('onboard'));
 }
 
@@ -913,16 +922,27 @@ function renderGames() {
 }
 const load_token = () => load<string | null>(KEYS.lichessToken, null);
 
-/** A game analysis: free the first time, then one rewarded ad per game that was never analysed. */
+/** A game analysis: a game already analysed opens at once; a new one goes through the ad gate. */
 async function openReview(id: string) {
-  const T = t();
   const start = () => { reviewId = id; reviewPly = 0; go('review'); };
   if (reviews.has(id) || jobs.has(id)) { start(); return; }
+  await adGate('game', start);
+}
+
+/**
+ * The one ad of the app (owner's decision): the very first analysis (a game or the openings report) is free;
+ * every new one after that asks for a short rewarded ad. An ad blocker gets one pass a day, shared by both.
+ * Old reports and games already analysed never need an ad.
+ */
+async function adGate(kind: 'game' | 'report', start: () => void) {
+  const T = t();
+  // the website has no ads (yet): no gate there (the dev server keeps it, with a stand-in ad, to try the flow)
+  if (!isNative() && !import.meta.env.DEV) { start(); return; }
   if (await freeReviewLeft()) { await useFreeReview(); start(); return; }
   const my = epoch;
   document.querySelector('.ad-gate')?.remove();
   document.body.insertAdjacentHTML('beforeend', `<div class="ad-gate" role="dialog" aria-modal="true" aria-labelledby="ag-t"><div class="ag-box">
-    <h2 id="ag-t">${esc(T.adGateTitle)}</h2><p>${esc(T.adGateBody)}</p><p class="notice" hidden></p>
+    <h2 id="ag-t">${esc(kind === 'game' ? T.adGateTitle : T.adGateTitleReport)}</h2><p>${esc(kind === 'game' ? T.adGateBody : T.adGateBodyReport)}</p><p class="notice" hidden></p>
     <div class="ag-btns"><button class="ghost-btn" data-ag="no">${esc(T.notNow)}</button><button class="primary" data-ag="yes">${esc(T.watchAd)}</button></div></div></div>`);
   const gate = document.querySelector<HTMLElement>('.ad-gate')!;
   const close = () => gate.remove();
@@ -1948,6 +1968,7 @@ export async function start() {
   if (!deep && await load<boolean>(KEYS.running, false)) {
     // the last analysis was cut off (page reloaded or closed): back to the form, ready to go on
     void save(KEYS.running, false);
+    runCredit = true; // the cut-off run goes on without a new ad
     notice = esc(t().resumeRun);
     stack = report ? ['report', 'onboard'] : ['onboard'];
   }
