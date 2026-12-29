@@ -182,37 +182,38 @@ const on = (sel: string, fn: () => void) => { const el = $(sel); if (el) el.oncl
 function moverOf(m: ReviewedMove): 'w' | 'b' { return m.color === 'white' ? 'w' : 'b'; }
 
 /** "If you play it, your opponent wins a piece" / mates / position gets worse. */
-function punishText(m: ReviewedMove): string {
-  const T = t();
+/** `them`: the move was the opponent's (in a game review), so the sentences talk about them. */
+function punishText(m: ReviewedMove, them = false): string {
+  const T = t(), S = them ? T.them : T;
   const me = moverOf(m);
-  if (m.mateAfter !== undefined && (me === 'w' ? m.mateAfter < 0 : m.mateAfter > 0)) return T.punishMate(Math.abs(m.mateAfter));
+  if (m.mateAfter !== undefined && (me === 'w' ? m.mateAfter < 0 : m.mateAfter > 0)) return S.punishMate(Math.abs(m.mateAfter));
   const d = lineMaterial(m.fenAfter, m.punishLine, me);
-  if (d <= -1) return T.punishMaterial(T.material(-d));
-  return T.punishPosition(Math.round(winPct(m.afterCp)));
+  if (d <= -1) return S.punishMaterial(T.material(-d));
+  return S.punishPosition(Math.round(winPct(m.afterCp)));
 }
 
-function bestText(m: ReviewedMove): string {
-  const T = t();
-  if (m.bestMate) return T.bestMate(m.bestMate);
+function bestText(m: ReviewedMove, them = false): string {
+  const T = t(), S = them ? T.them : T;
+  if (m.bestMate) return S.bestMate(m.bestMate);
   const d = lineMaterial(m.fenBefore, m.bestLine, moverOf(m));
-  if (d >= 1) return T.bestMaterial(T.material(d));
-  return T.bestPosition(Math.round(winPct(m.bestCp)));
+  if (d >= 1) return S.bestMaterial(T.material(d));
+  return S.bestPosition(Math.round(winPct(m.bestCp)));
 }
 
 /** The card under the board: class, why, best move, what the punishment is, and buttons. */
-function moveCard(m: ReviewedMove, opts: { tryHere?: boolean; fun?: FunNote | null } = {}): string {
-  const T = t(), lang = getLang() as Lang;
+function moveCard(m: ReviewedMove, opts: { tryHere?: boolean; fun?: FunNote | null; them?: boolean } = {}): string {
+  const T = t(), lang = getLang() as Lang, them = !!opts.them, S = them ? T.them : T;
   const bad = BAD.includes(m.cls);
   const notBest = m.uci !== m.bestUci && m.cls !== 'book';
   return `<div class="move-card cls-edge-${m.cls}">
     <p class="mc-head">${clsBadge(m.cls)}<b>${ltr(`${m.moveNumber}${m.color === 'white' ? '.' : '...'}${m.san}`)}</b> <span>${esc(T.cls[m.cls])}</span></p>
-    <p class="mc-why">${esc(T.clsWhy[m.cls])}</p>
+    <p class="mc-why">${esc(S.clsWhy[m.cls])}</p>
     ${opts.fun && T.fun[opts.fun] ? `<p class="mc-fun">${esc(T.fun[opts.fun])}</p>` : ''}
-    ${bad ? `<p class="mc-punish">${esc(punishText(m))}</p>` : ''}
-    ${m.facts.map(f => `<p class="mc-fact">${esc(factText(lang, f))}</p>`).join('')}
-    ${notBest ? `<p class="mc-best">${esc(T.bestWas(m.bestSan))} ${esc(bestText(m))}</p>` : ''}
+    ${bad ? `<p class="mc-punish">${esc(punishText(m, them))}</p>` : ''}
+    ${m.facts.map(f => `<p class="mc-fact">${esc(factText(lang, f, them))}</p>`).join('')}
+    ${notBest ? `<p class="mc-best">${esc(S.bestWas(m.bestSan))} ${esc(bestText(m, them))}</p>` : ''}
     <div class="chips">
-      ${bad && m.punishLine.length ? chip(T.showPunish, 'why', 'data-line="punish"', 'warn') : ''}
+      ${bad && m.punishLine.length ? chip(S.showPunish, 'why', 'data-line="punish"', 'warn') : ''}
       ${notBest && m.bestLine.length ? chip(T.showBest, 'play', 'data-line="best"') : ''}
       ${opts.tryHere ? chip(T.tryHere, 'try', 'data-act="try-here"') : ''}
     </div>
@@ -1161,7 +1162,7 @@ function renderReview() {
     const whitePct = over === '1-0' ? 100 : over === '0-1' ? 0 : over ? 50 : mate !== undefined ? (mate > 0 ? 100 : 0) : winPct(cp);
     setEvalBar(whitePct, evalLabel(cp, mate, over));
     $('.ply')!.innerHTML = ltr(`${reviewPly} / ${rv.moves.length}`);
-    $('#rv-card')!.innerHTML = m ? moveCard(m, { tryHere: true, fun: funNote(rv.moves, reviewPly - 1, g.userColor) }) : `<p class="sub">${esc(T.gamesSub)}</p>`;
+    $('#rv-card')!.innerHTML = m ? moveCard(m, { tryHere: true, fun: funNote(rv.moves, reviewPly - 1, g.userColor), them: m.color !== g.userColor }) : `<p class="sub">${esc(T.gamesSub)}</p>`;
     root.querySelectorAll('.mv.now').forEach(x => x.classList.remove('now'));
     const cur = $(`.mv[data-ply="${reviewPly}"]`);
     cur?.classList.add('now');
