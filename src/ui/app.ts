@@ -916,7 +916,7 @@ const load_token = () => load<string | null>(KEYS.lichessToken, null);
 /** A game analysis: free the first time, then one rewarded ad per game that was never analysed. */
 async function openReview(id: string) {
   const T = t();
-  const start = () => { reviewId = id; reviewPly = 0; reviewJump = true; go('review'); };
+  const start = () => { reviewId = id; reviewPly = 0; go('review'); };
   if (reviews.has(id) || jobs.has(id)) { start(); return; }
   if (await freeReviewLeft()) { await useFreeReview(); start(); return; }
   const my = epoch;
@@ -1045,8 +1045,6 @@ function saveReviews() {
 }
 let reviewId = '';
 let reviewPly = 0;
-/** a review just opened: start at the user's first real mistake instead of move 0 */
-let reviewJump = false;
 
 
 /**
@@ -1095,7 +1093,6 @@ function renderReview() {
   const userIsWhite = g.userColor === 'white';
   // the user's own mistakes: shown as chips that jump to them
   const keyMoves = rv.moves.filter(m => m.color === g.userColor && (m.cls === 'mistake' || m.cls === 'blunder' || m.cls === 'miss')).slice(0, 8);
-  if (reviewJump) { reviewJump = false; if (keyMoves[0]) reviewPly = keyMoves[0].ply; }
   root.innerHTML = `
   ${topbar(title, true)}
   <main class="review">
