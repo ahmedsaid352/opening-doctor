@@ -1,7 +1,7 @@
 import { Chess } from 'chess.js';
 import { inBook, isBookMove, bookMoves } from '../src/analysis/book';
 import { buildCoachReport } from '../src/analysis/coach';
-import { checkMove, emptyQueue, recordResult, startDrill, todaysDrills } from '../src/analysis/drill';
+import { checkMove, creditDay, currentStreak, emptyQueue, normalizeQueue, progressOf, recordResult, startDrill, todaysDrills } from '../src/analysis/drill';
 import { explain, factText } from '../src/analysis/explain';
 import { detectFacts } from '../src/analysis/facts';
 import { analyseMoves, extractUserMoves, type Evaluate } from '../src/analysis/pipeline';
@@ -132,12 +132,49 @@ describe('pipeline + coach report', () => {
     expect(s.status).toBe('playing');
     expect(checkMove(s, 'e1g1')).toMatchObject({ ok: true });
 
+    const day = 86_400_000;
     let q = emptyQueue();
-    const t = Date.UTC(2026, 11, 26);
+    const t = new Date(2026, 11, 26, 12).getTime();
     expect(todaysDrills(rep, q, t)[0]).toBe(rep.top3[0].drillId);
-    q = recordResult(q, d.id, false, t);
-    expect(todaysDrills(rep, q, t)[0]).toBe(d.id); // missed first
+    q = recordResult(q, d.id, false, t, d, rep);
+    expect(todaysDrills(rep, q, t)).not.toContain(d.id); // a miss comes back tomorrow, not today
+    expect(todaysDrills(rep, q, t + day)[0]).toBe(d.id); // due ones first
     for (let i = 0; i < 6; i++) q = recordResult(q, `x${i}`, true, t);
-    expect(todaysDrills(rep, q, t)).toEqual([d.id]); // no new ones left today
+    expect(todaysDrills(rep, q, t)).toEqual([]); // the day's set is done
+    expect(currentStreak(q, t)).toBe(1); // and the day counts
+    // spaced repetition: clean solves push it out to 1, 3, 7 days, then it is learned
+    let now = t + day;
+    for (const gap of [1, 3, 7]) {
+      q = recordResult(q, d.id, true, now, d, rep);
+      expect(q.results[d.id].due).toBe(new Date(2026, 11, new Date(now).getDate() + gap).getTime());
+      now = q.results[d.id].due + 9 * 3_600_000;
+    }
+    expect(progressOf(rep, q, t + 2 * day).items.find(i => i.id === d.id)?.stage).toBe('learned');
+    // a retry the same day does not move it again
+    const before = q.results[d.id];
+    q = recordResult(q, d.id, true, before.at + 60_000, d, rep);
+    expect(q.results[d.id].box).toBe(before.box);
+    // a miss starts it again
+    q = recordResult(q, d.id, false, now, d, rep);
+    expect(q.results[d.id].box).toBe(0);
+    // the drill is kept, so it comes back even after a new report without it
+    const other = { ...rep, drills: {}, top3: [], repeated: [], weakLines: [], openingLeaks: [], hero: null };
+    expect(todaysDrills(other as typeof rep, q, now + day)).toContain(d.id);
+  });
+
+  it('keeps the streak only for days in a row, and reads old saved queues', () => {
+    const day = 86_400_000, t = new Date(2026, 11, 26, 12).getTime();
+    let q = emptyQueue();
+    q = recordResult(q, 'a', true, t);
+    expect(currentStreak(q, t)).toBe(1); // nothing left in the set (no report): the day counts
+    q = creditDay(q, null, t + day);
+    expect(currentStreak(q, t + day)).toBe(2);
+    expect(currentStreak(q, t + 3 * day)).toBe(0); // a whole day missed
+    q = creditDay(q, null, t + 3 * day);
+    expect(q.streak).toMatchObject({ count: 1, best: 2 });
+    const old = normalizeQueue({ results: { a: { last: 'ok', at: t }, b: { last: 'miss', at: t } } } as never);
+    expect(old.results.a).toMatchObject({ box: 1, due: new Date(2026, 11, 27).getTime() });
+    expect(old.results.b).toMatchObject({ box: 0, due: new Date(2026, 11, 27).getTime() });
+    expect(old.streak.count).toBe(0);
   });
 });

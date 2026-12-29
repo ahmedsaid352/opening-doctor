@@ -3,7 +3,7 @@ import { App as CapApp } from '@capacitor/app';
 import { Chess } from 'chess.js';
 import { isBookMove } from '../analysis/book';
 import { buildCoachReport, type CoachReport, type Drill, type MainOpening } from '../analysis/coach';
-import { checkMove, emptyQueue, recordResult, startDrill, todaysDrills, type DrillState, type QueueState } from '../analysis/drill';
+import { checkMove, creditDay, currentStreak, dayOf, drillById, normalizeQueue, progressOf, recordResult, startDrill, todaysDrills, emptyQueue, LEARNED_BOX, type DrillState, type QueueState } from '../analysis/drill';
 import { factText, lineText } from '../analysis/explain';
 import { bookLines, diverseLines, diverseTopLines, explorer, formatLine, lineFit, ownBranch, uciToSan, type LinesResult, type PopularLine } from '../analysis/lines';
 import { analyseMoves, extractUserMoves, type Progress } from '../analysis/pipeline';
@@ -23,7 +23,7 @@ import { FetchError, type Color, type GameRecord, type Site, type TimeClass } fr
 import { sanSound, setSoundOn, soundOn } from './sound';
 import { ANONYMOUS } from '../fetch/lichess';
 import { keepAwake } from '../platform/awake';
-import { freeReviewLeft, initAds, maybeInterstitialOnAnalyze, privacyOptionsAvailable, setBanner, showPrivacyOptions, showRewarded, useFreeReview } from '../platform/ads';
+import { freeReviewLeft, initAds, isTestAds, lastAdError, maybeInterstitialOnAnalyze, privacyOptionsAvailable, setBanner, showPrivacyOptions, showRewarded, useFreeReview } from '../platform/ads';
 import { listenLichessLogin, startLichessLogin } from '../platform/lichessLogin';
 import { httpGet, isNative } from '../platform/native';
 import { KEYS, load, remove, save } from '../platform/storage';
@@ -33,7 +33,7 @@ import { Board, type Arrow } from './board';
 import { defaultLang, getLang, setLang, t, type Lang } from './i18n';
 
 interface Profile { site: Site; username: string; count: number; timeClass: TimeClass | 'all' }
-type Screen = 'onboard' | 'progress' | 'report' | 'drill' | 'settings' | 'about' | 'games' | 'review' | 'explore' | 'lines' | 'line' | 'library' | 'opening';
+type Screen = 'onboard' | 'progress' | 'report' | 'drill' | 'mistakes' | 'settings' | 'about' | 'games' | 'review' | 'explore' | 'lines' | 'line' | 'library' | 'opening';
 
 const root = document.getElementById('app')!;
 const esc = (s: string | number) => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
@@ -114,7 +114,7 @@ function render() {
   void setBanner(s === 'report' && stack.length === 1);
   document.body.classList.toggle('has-banner', isNative() && s === 'report' && stack.length === 1);
   ({
-    onboard: renderOnboard, progress: renderProgress, report: renderReport, drill: renderDrill, settings: renderSettings,
+    onboard: renderOnboard, progress: renderProgress, report: renderReport, drill: renderDrill, mistakes: renderMistakes, settings: renderSettings,
     about: renderAbout, games: renderGames, review: renderReview, explore: renderExplore, lines: renderLines, line: renderLine,
     library: renderLibrary, opening: renderOpening,
   })[s]();
@@ -157,6 +157,7 @@ const ICONS = {
   why: '<circle cx="12" cy="12" r="8"/><path d="M9.6 9.5a2.5 2.5 0 1 1 3.4 2.3c-.7.3-1 .8-1 1.5M12 16.5v.1"/>',
   play: '<path d="M8 5l11 7-11 7z"/>',
   retry: '<path d="M5 12a7 7 0 1 0 2-5"/><path d="M5 4v4h4"/>',
+  list: '<path d="M9 6h11M9 12h11M9 18h11"/><path d="M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2"/>',
 };
 const chip = (label: string, icon: keyof typeof ICONS, attrs: string, kind = '') =>
   `<button class="chip ${kind}" ${attrs}><svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[icon]}</svg>${/^[\x20-\x7E]+$/.test(label) ? `<bdi dir="ltr">${esc(label)}</bdi>` : `<span>${rich(label)}</span>`}</button>`;
@@ -485,6 +486,9 @@ function renderReport() {
   const lang = getLang() as Lang;
   const hero = r.hero ? r.drills[r.hero.drillId] : null;
   const delta = prevBlunder !== null ? Math.round((r.blunder.pctGames - prevBlunder) * 10) / 10 : null;
+  // a day with nothing left to do still counts for the streak
+  const credited = creditDay(queue, r);
+  if (credited !== queue) { queue = credited; void save(KEYS.queue, queue); }
   const todays = todaysDrills(r, queue);
   const leak = r.openingLeaks[0];
   const tactics = `
@@ -533,10 +537,7 @@ function renderReport() {
     </section>` : ''}` : ''}
     ${leak ? '' : tactics}
     <section class="block punish-block" id="punish-mine" hidden></section>
-    <section class="block drills-today">
-      <h3>${esc(T.drillsToday)} <span class="count">${ltr(todays.length)}</span></h3>
-      ${todays.length ? `<button class="primary" data-act="drills">${esc(T.startDrills)}</button>` : `<p class="sub">${esc(T.noDrills)}</p>`}
-    </section>
+    ${drillsTodayHtml(todays)}
     ${r.mainOpenings.length ? `
     <section class="block lines-block">
       <h3>${esc(T.linesTitle)}</h3>
@@ -602,10 +603,69 @@ function renderReport() {
   root.querySelectorAll<HTMLElement>('[data-lines]').forEach(b => (b.onclick = () => openLines(r.mainOpenings[Number(b.dataset.lines)])));
   root.querySelectorAll<HTMLElement>('[data-game]').forEach(b => (b.onclick = () => void openReview(b.dataset.game!)));
   $('[data-act="drills"]')?.addEventListener('click', () => openDrills(todays));
+  on('[data-act="mistakes"]', () => go('mistakes'));
   on('[data-act="games"]', () => go('games'));
   on('[data-act="rerun"]', () => void runAnalysis());
   on('[data-act="change"]', () => go('onboard'));
 }
+
+// ---------- drills: today's set, the streak and the list of the player's mistakes ----------
+/** Whole days from today to t (0 = today or earlier). */
+const daysUntil = (t: number) => Math.max(0, Math.round((t - new Date(new Date().setHours(0, 0, 0, 0)).getTime()) / 86_400_000));
+const FLAME = '<svg class="flame" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3c1 4 5 5.5 5 10a5 5 0 0 1-10 0c0-2.2 1-3.6 2-4.5.2 1.6.9 2.6 2 3 0-3 .5-5.8 1-8.5z"/></svg>';
+
+function streakHtml() {
+  const T = t(), n = currentStreak(queue), today = queue.streak.day === dayOf(Date.now());
+  return `<div class="streak ${n ? 'on' : ''}">${FLAME}<div><p class="streak-n">${esc(n ? T.streakDays(n) : T.streakNone)}</p>
+    <p class="sub">${esc(today ? T.streakToday : n ? T.streakKeep : T.streakStart)}</p>${queue.streak.best > n ? `<p class="sub">${esc(T.streakBest(queue.streak.best))}</p>` : ''}</div></div>`;
+}
+
+function drillsTodayHtml(todays: string[]) {
+  const T = t(), p = progressOf(report, queue);
+  return `<section class="block drills-today">
+      <h3>${esc(T.drillsToday)} <span class="count">${ltr(todays.length)}</span></h3>
+      ${streakHtml()}
+      ${todays.length ? `<button class="primary" data-act="drills">${esc(T.startDrills)}</button>` : `<p class="sub">${esc(T.noDrills)}</p>`}
+      ${p.items.length ? `<p class="sub progress-line">${esc(T.progressLine(p.learned, p.learning + p.due, p.fresh))}</p>` : ''}
+      <div class="chips">${chip(T.myMistakes, 'list', 'data-act="mistakes"')}</div>
+    </section>`;
+}
+
+function renderMistakes() {
+  const T = t(), p = progressOf(report, queue);
+  const todays = todaysDrills(report, queue);
+  const groups: [string, typeof p.items][] = [
+    [T.stageDue, p.items.filter(i => i.stage === 'due')],
+    [T.stageLearning, p.items.filter(i => i.stage === 'learning')],
+    [T.stageLearned, p.items.filter(i => i.stage === 'learned')],
+  ];
+  const item = (i: typeof p.items[number]) => `<li class="mistake">
+      <p><b>${nm(i.drill.opening)}</b></p>
+      <p>${rich(T.mistakeItem(i.drill.moveNumber, i.drill.played, i.drill.bestSan))}</p>
+      <p class="sub">${esc(i.stage === 'due' ? (i.last === 'miss' ? T.lastMissed : T.dueNow) : T.comesBack(daysUntil(i.due)))} ${boxDots(i.box)}</p>
+      <div class="chips">${chip(T.trainIt, 'train', `data-drill="${esc(i.id)}"`)}</div>
+    </li>`;
+  root.innerHTML = `
+  ${topbar(esc(T.myMistakes), true)}
+  <main class="mistakes">
+    ${streakHtml()}
+    <div class="stats">
+      <div><b>${ltr(p.learned)}</b><span>${esc(T.stageLearned)}</span></div>
+      <div><b>${ltr(p.learning + p.due)}</b><span>${esc(T.stageLearning)}</span></div>
+      <div><b>${ltr(p.fresh)}</b><span>${esc(T.stageNew)}</span></div>
+    </div>
+    <p class="sub">${esc(T.howItWorks)}</p>
+    ${todays.length ? `<button class="primary" data-act="drills">${esc(T.startDrills)} (${ltr(todays.length)})</button>` : ''}
+    ${p.items.length ? groups.filter(g => g[1].length).map(([h, list]) => `<section class="block"><h3>${esc(h)} <span class="count">${ltr(list.length)}</span></h3><ul class="mistake-list">${list.map(item).join('')}</ul></section>`).join('')
+      : `<p class="notice">${esc(T.noMistakesYet)}</p>`}
+  </main>`;
+  bindCommon();
+  on('[data-act="drills"]', () => openDrills(todays));
+  root.querySelectorAll<HTMLElement>('[data-drill]').forEach(b => (b.onclick = () => openDrills([b.dataset.drill!])));
+}
+
+/** Clean solves in a row, out of the ones needed to learn a drill. */
+const boxDots = (box: number) => `<span class="dots" aria-label="${esc(t().boxLabel(Math.min(box, LEARNED_BOX), LEARNED_BOX))}">${Array.from({ length: LEARNED_BOX }, (_, k) => `<i class="${k < box ? 'on' : ''}"></i>`).join('')}</span>`;
 
 // ---------- drills ----------
 let drillList: string[] = [];
@@ -613,8 +673,9 @@ let drillIdx = 0;
 let drillState: DrillState | null = null;
 
 function openDrills(ids: string[]) {
-  drillList = ids; drillIdx = 0;
-  drillState = startDrill(report!.drills[ids[0]]);
+  drillList = ids.filter(id => drillById(report, queue, id)); drillIdx = 0;
+  if (!drillList.length) return;
+  drillState = startDrill(drillById(report, queue, drillList[0])!);
   go('drill');
 }
 
@@ -623,6 +684,8 @@ function renderDrill() {
   if (drillState!.status !== 'playing') drillState = startDrill(drillState!.drill); // coming back: start fresh
   const s = drillState!, d: Drill = s.drill;
   let hintLevel = 0;
+  /** the full hint (the move's arrow) was shown at some step */
+  let helped = false;
   let recorded = false;
   let checking = false;
   let lastVerdict = '';
@@ -661,17 +724,20 @@ function renderDrill() {
     const exp = expected();
     if (!exp) return;
     hintLevel = Math.max(hintLevel, Math.min(2, level));
+    if (hintLevel >= 2) helped = true;
     board.setMarks([[exp.slice(0, 2), 'hint']]);
     board.setArrows(hintLevel >= 2 ? [{ from: exp.slice(0, 2), to: exp.slice(2, 4), color: 'best' }] : []);
   }
 
   function showDone(extraLine = '', verdict = '') {
     const facts = d.facts.filter(f => f.id !== 'F9').map(f => `<li>${esc(factText(lang, f))}</li>`).join('');
-    const clean = s.misses === 0 && hintLevel < 2;
+    const clean = s.misses === 0 && !helped;
+    const res = queue.results[d.id];
+    const back = res ? daysUntil(res.due) : 1;
     msg.innerHTML = `${verdict}<div class="result ${clean ? 'ok' : 'soso'}"><p class="prompt">${esc(clean ? T.drillSolved : T.drillSolvedHelp(s.misses))}</p>
       ${extraLine ? `<p>${esc(extraLine)}</p>` : ''}
       ${facts ? `<ul class="why">${facts}</ul>` : ''}
-      ${clean ? '' : `<p class="sub">${esc(T.drillFailed)}</p>`}</div>
+      <p class="sub">${esc(clean ? (res && res.box >= LEARNED_BOX ? T.drillLearned(back) : T.drillBack(back)) : T.drillFailed)}</p></div>
       <div class="chips">${chip(T.retry, 'retry', 'data-act="retry"')}${chip(T.whyNotMine(d.played), 'why', 'data-act="why"', 'warn')}${chip(T.tryMove, 'try', 'data-act="try"')}</div>`;
     bar.innerHTML = `<button class="primary" data-act="next">${esc(nextLabel)}</button>`;
     on('[data-act="next"]', next);
@@ -683,14 +749,14 @@ function renderDrill() {
   function finish(ok: boolean) {
     if (recorded) return;
     recorded = true;
-    queue = recordResult(queue, d.id, ok && s.misses === 0 && hintLevel < 2);
+    queue = recordResult(queue, d.id, ok && s.misses === 0 && !helped, Date.now(), d, report);
     void save(KEYS.queue, queue);
   }
 
   function next() {
     if (drillIdx + 1 >= drillList.length) { uiBack(); return; }
     drillIdx++;
-    drillState = startDrill(report!.drills[drillList[drillIdx]]);
+    drillState = startDrill(drillById(report, queue, drillList[drillIdx])!);
     render();
   }
 
@@ -860,6 +926,12 @@ async function openReview(id: string) {
     const r = await showRewarded(fakeAd);
     if (my !== epoch) { close(); return; }
     if (r === 'closed') { const n = gate.querySelector<HTMLElement>('.notice')!; n.hidden = false; n.textContent = T.adClosed; return; }
+    // test builds: say why no ad came (on the owner's phone), then the next tap goes on
+    if (r === 'unavailable' && isTestAds && !gate.dataset.told) {
+      gate.dataset.told = '1';
+      const n = gate.querySelector<HTMLElement>('.notice')!; n.hidden = false; n.textContent = `Test build: no ad. ${lastAdError || 'ads not started'}`;
+      return;
+    }
     close();
     start();
   };
@@ -1846,7 +1918,7 @@ export async function start() {
   for (const id of pending) { const g = allGames().find(x => x.id === id); if (g && !reviews.has(id)) startReviewJob(g); }
   if (!jobs.size && pending.length) savePending();
   prevBlunder = await load<number | null>(KEYS.prevBlunder, null);
-  queue = await load(KEYS.queue, emptyQueue());
+  queue = normalizeQueue(await load<Partial<QueueState> | null>(KEYS.queue, null));
   stack = [report ? 'report' : 'onboard'];
   const openId = qs.get('open'), deep = openId ? LIBRARY.find(o => o.id === openId) : undefined;
   if (deep) { libOpening = deep; stack = ['library', 'opening']; }

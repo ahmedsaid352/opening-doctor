@@ -200,7 +200,7 @@ tr.small { color: var(--ink-2); }
 .arrow.line line { stroke: var(--arrow-line); } .arrow.line polygon { fill: var(--arrow-line); }
 
 /* drill */
-.drill, .explore, .line, body.has-tabs .explore { padding-block-end: calc(120px + env(safe-area-inset-bottom)); }
+.drill, .explore, .line, .mistakes, body.has-tabs .explore { padding-block-end: calc(120px + env(safe-area-inset-bottom)); }
 .opening-name { color: var(--ink-2); margin: 0 0 10px; font-size: 14px; }
 .drill-msg { margin-block-start: 14px; min-block-size: 4.5em; }
 .drill-msg .prompt { font-size: 20px; font-weight: 600; margin: 0 0 4px; }
@@ -428,3 +428,23 @@ table.sum td, table.sum thead th { text-align: center; }
     grid-column: 1; grid-row: 1 / span 30; position: sticky; inset-block-start: 80px; margin-inline: 0; border: 0;
   }
 }
+
+/* ---------- streak and the "my mistakes" screen ---------- */
+.streak { display: flex; align-items: center; gap: 12px; margin: 10px 0 12px; }
+.streak .flame { inline-size: 34px; block-size: 34px; flex: none; fill: var(--line); stroke: none; }
+.streak.on .flame { fill: var(--amber); }
+.streak p { margin: 0; }
+.streak-n { font-weight: 600; font-size: 17px; }
+.progress-line { margin-block-start: 10px; }
+.mistakes .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 8px 0 12px; }
+.mistakes .stats div { background: var(--paper); border: 1px solid var(--line); border-radius: var(--r-m); padding: 10px; text-align: center; }
+.mistakes .stats b { display: block; font-size: 22px; }
+.mistakes .stats span { font-size: 13px; color: var(--ink-2); }
+.mistakes > .primary { inline-size: 100%; margin: 4px 0 8px; }
+.mistake-list { list-style: none; padding: 0; margin: 0; }
+.mistake { padding: 10px 0; border-block-end: 1px solid var(--line); }
+.mistake:last-child { border-block-end: 0; }
+.mistake p { margin: 0 0 4px; }
+.dots { display: inline-flex; gap: 4px; vertical-align: middle; margin-inline-start: 6px; }
+.dots i { inline-size: 8px; block-size: 8px; border-radius: 50%; background: var(--line); }
+.dots i.on { background: var(--good-ink); }
