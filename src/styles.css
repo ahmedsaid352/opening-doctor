@@ -452,3 +452,4 @@ table.sum td, table.sum thead th { text-align: center; }
 .ag-box { inline-size: 100%; min-inline-size: 0; }
 .ag-box .notice { overflow-wrap: anywhere; }
 .ag-btns { flex-wrap: wrap; }
+.ag-dns { display: block; margin-block-start: 8px; color: var(--ink-2); }

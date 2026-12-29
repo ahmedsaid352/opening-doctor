@@ -929,7 +929,11 @@ async function openReview(id: string) {
   gate.querySelector<HTMLElement>('[data-ag="no"]')!.onclick = close;
   const yes = gate.querySelector<HTMLElement>('[data-ag="yes"]')!;
   yes.onclick = async () => {
+    // the ad can take a few seconds: show that something is happening
+    const label = yes.textContent;
+    yes.textContent = T.adLoading; (yes as HTMLButtonElement).disabled = true;
     const r = await showRewarded(fakeAd);
+    yes.textContent = label; (yes as HTMLButtonElement).disabled = false;
     if (my !== epoch) { close(); return; }
     if (r === 'closed') { const n = gate.querySelector<HTMLElement>('.notice')!; n.hidden = false; n.textContent = T.adClosed; return; }
     if (r === 'blocked') {
@@ -939,6 +943,7 @@ async function openReview(id: string) {
       yes.textContent = T.tryAgainBtn;
       const pass = await blockPassLeft();
       n.textContent = pass ? T.adBlocked : T.adBlockedDone;
+      n.insertAdjacentHTML('beforeend', `<small class="ag-dns">${esc(T.adBlockedDns)}</small>`);
       gate.querySelector('[data-ag="pass"]')?.remove();
       if (pass) {
         gate.querySelector('.ag-btns')!.insertAdjacentHTML('afterbegin', `<button class="ghost-btn" data-ag="pass">${esc(T.goOnOnce)}</button>`);
