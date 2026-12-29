@@ -31,6 +31,7 @@ import { classify, type OpeningStat } from '../stats/openings';
 import { explainMove } from '../analysis/moveIdeas';
 import { Board, type Arrow } from './board';
 import { defaultLang, getLang, setLang, t, type Lang } from './i18n';
+import { funNote, type FunNote } from '../analysis/fun';
 
 interface Profile { site: Site; username: string; count: number; timeClass: TimeClass | 'all' }
 type Screen = 'onboard' | 'progress' | 'report' | 'drill' | 'mistakes' | 'settings' | 'about' | 'games' | 'review' | 'explore' | 'lines' | 'line' | 'library' | 'opening';
@@ -201,13 +202,14 @@ function bestText(m: ReviewedMove): string {
 }
 
 /** The card under the board: class, why, best move, what the punishment is, and buttons. */
-function moveCard(m: ReviewedMove, opts: { tryHere?: boolean } = {}): string {
+function moveCard(m: ReviewedMove, opts: { tryHere?: boolean; fun?: FunNote | null } = {}): string {
   const T = t(), lang = getLang() as Lang;
   const bad = BAD.includes(m.cls);
   const notBest = m.uci !== m.bestUci && m.cls !== 'book';
   return `<div class="move-card cls-edge-${m.cls}">
     <p class="mc-head">${clsBadge(m.cls)}<b>${ltr(`${m.moveNumber}${m.color === 'white' ? '.' : '...'}${m.san}`)}</b> <span>${esc(T.cls[m.cls])}</span></p>
     <p class="mc-why">${esc(T.clsWhy[m.cls])}</p>
+    ${opts.fun && T.fun[opts.fun] ? `<p class="mc-fun">${esc(T.fun[opts.fun])}</p>` : ''}
     ${bad ? `<p class="mc-punish">${esc(punishText(m))}</p>` : ''}
     ${m.facts.map(f => `<p class="mc-fact">${esc(factText(lang, f))}</p>`).join('')}
     ${notBest ? `<p class="mc-best">${esc(T.bestWas(m.bestSan))} ${esc(bestText(m))}</p>` : ''}
@@ -1162,7 +1164,7 @@ function renderReview() {
     const whitePct = over === '1-0' ? 100 : over === '0-1' ? 0 : over ? 50 : mate !== undefined ? (mate > 0 ? 100 : 0) : winPct(cp);
     setEvalBar(whitePct, evalLabel(cp, mate, over));
     $('.ply')!.innerHTML = ltr(`${reviewPly} / ${rv.moves.length}`);
-    $('#rv-card')!.innerHTML = m ? moveCard(m, { tryHere: true }) : `<p class="sub">${esc(T.gamesSub)}</p>`;
+    $('#rv-card')!.innerHTML = m ? moveCard(m, { tryHere: true, fun: funNote(rv.moves, reviewPly - 1, g.userColor) }) : `<p class="sub">${esc(T.gamesSub)}</p>`;
     root.querySelectorAll('.mv.now').forEach(x => x.classList.remove('now'));
     const cur = $(`.mv[data-ply="${reviewPly}"]`);
     cur?.classList.add('now');

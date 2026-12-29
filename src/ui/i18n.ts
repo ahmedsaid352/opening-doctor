@@ -71,6 +71,8 @@ const en = {
   drillAnswer: (s: string) => `The move was ${s}.`,
   drillSolved: 'Correct! You found the right move and played the line to the end.',
   drillFailed: 'You will see this one again tomorrow to lock it in.',
+  /** light-hearted notes on the player's blunders: Arabic only (empty = not shown) */
+  fun: { horusWin: '', horusLost: '', luckyBlunder: '' } as Record<'horusWin' | 'horusLost' | 'luckyBlunder', string>,
   drillBack: (d: number) => `It comes back ${d <= 1 ? 'tomorrow' : `in ${d} days`} to make it stick.`,
   drillLearned: (d: number) => `Learned! It comes back ${d <= 1 ? 'tomorrow' : `in ${d} days`}, just to check.`,
   streakDays: (n: number) => `${n}-day streak`,
@@ -406,6 +408,11 @@ const ar: Dict = {
   drillAnswer: s => `النقلة كانت \u2066${s}\u2069.`,
   drillSolved: 'صح! لقيت النقلة الصح وكمّلت الخط للآخر.',
   drillFailed: 'هتشوف التمرين ده تاني بكرة.',
+  fun: {
+    horusWin: 'جامبيت حورس ناجح! حظك حلو وخصمك بلاص فعلاً ما شافهاش 😎 بس طبعاً دي بلندر.',
+    horusLost: 'جامبيت حورس… بس الخصم مش بلاص المرة دي 😅',
+    luckyBlunder: 'عملت بلندر، بس خصمك بلاص 😄 محظوظ المرة دي!',
+  },
   drillBack: d => `هيرجعلك ${d <= 1 ? 'بكرة' : `بعد ${days(d)}`} عشان يتثبّت.`,
   drillLearned: d => `حفظته! هيرجعلك ${d <= 1 ? 'بكرة' : `بعد ${days(d)}`} بس عشان نتأكد.`,
   streakDays: n => `${days(n)} ورا بعض`,

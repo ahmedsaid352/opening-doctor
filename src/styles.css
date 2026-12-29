@@ -450,3 +450,4 @@ table.sum td, table.sum thead th { text-align: center; }
 .dots i.on { background: var(--good-ink); }
 .lang-btn { margin-inline-start: auto; background: none; border: 1px solid var(--line); border-radius: var(--r-s); color: var(--ink); padding: 6px 12px; min-block-size: 36px; font-size: 14px; }
 .topbar .lang-btn + .icon-btn { margin-inline-start: 4px; }
+.mc-fun { background: var(--notice-bg); border-radius: var(--r-s); padding: 8px 10px; margin: 6px 0; font-weight: 500; }
