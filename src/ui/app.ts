@@ -23,7 +23,7 @@ import { FetchError, type Color, type GameRecord, type Site, type TimeClass } fr
 import { sanSound, setSoundOn, soundOn } from './sound';
 import { ANONYMOUS } from '../fetch/lichess';
 import { keepAwake } from '../platform/awake';
-import { freeReviewLeft, initAds, isTestAds, lastAdError, privacyOptionsAvailable, showPrivacyOptions, showRewarded, useFreeReview } from '../platform/ads';
+import { blockPassLeft, freeReviewLeft, initAds, isTestAds, useBlockPass, lastAdError, privacyOptionsAvailable, showPrivacyOptions, showRewarded, useFreeReview } from '../platform/ads';
 import { listenLichessLogin, startLichessLogin } from '../platform/lichessLogin';
 import { httpGet, isNative } from '../platform/native';
 import { KEYS, load, remove, save } from '../platform/storage';
@@ -927,10 +927,25 @@ async function openReview(id: string) {
   const gate = document.querySelector<HTMLElement>('.ad-gate')!;
   const close = () => gate.remove();
   gate.querySelector<HTMLElement>('[data-ag="no"]')!.onclick = close;
-  gate.querySelector<HTMLElement>('[data-ag="yes"]')!.onclick = async () => {
+  const yes = gate.querySelector<HTMLElement>('[data-ag="yes"]')!;
+  yes.onclick = async () => {
     const r = await showRewarded(fakeAd);
     if (my !== epoch) { close(); return; }
     if (r === 'closed') { const n = gate.querySelector<HTMLElement>('.notice')!; n.hidden = false; n.textContent = T.adClosed; return; }
+    if (r === 'blocked') {
+      // an ad blocker: one game a day still goes through, then a friendly stop (never a dead end: "try again" stays)
+      const n = gate.querySelector<HTMLElement>('.notice')!;
+      n.hidden = false;
+      yes.textContent = T.tryAgainBtn;
+      const pass = await blockPassLeft();
+      n.textContent = pass ? T.adBlocked : T.adBlockedDone;
+      gate.querySelector('[data-ag="pass"]')?.remove();
+      if (pass) {
+        gate.querySelector('.ag-btns')!.insertAdjacentHTML('afterbegin', `<button class="ghost-btn" data-ag="pass">${esc(T.goOnOnce)}</button>`);
+        gate.querySelector<HTMLElement>('[data-ag="pass"]')!.onclick = async () => { await useBlockPass(); close(); start(); };
+      }
+      return;
+    }
     // test builds: say why no ad came (on the owner's phone), then the next tap goes on
     if (r === 'unavailable' && isTestAds && !gate.dataset.told) {
       gate.dataset.told = '1';
