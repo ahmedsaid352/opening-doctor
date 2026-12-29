@@ -315,7 +315,7 @@ const en = {
   punishNone: 'No common mistakes found in this opening yet.',
   punishMore: 'Show more',
   moreDetails: 'More in your report',
-  moreDetailsSub: 'Your results per opening, tactics to train, your blunder rate, weak lines and mistakes after the opening',
+  moreDetailsSub: 'Tactics to train, your blunder rate, weak lines and mistakes after the opening',
   punishLoading: 'Loading the mistakes…',
   lineMistakes: 'Where club players go wrong on this line (tap to practice the punishment):',
   sharedMistakes: 'Common mistakes in the first moves, before the lines part ways (tap to practice the punishment):',
@@ -649,7 +649,7 @@ const ar: Dict = {
   punishNone: 'لسه مفيش أخطاء شائعة متسجلة في الافتتاح ده.',
   punishMore: 'اعرض أكتر',
   moreDetails: 'لسه فيه أكتر في تقريرك',
-  moreDetailsSub: 'نتايجك في كل افتتاحية، تكتيك تتمرّن عليه، نسبة الغلطات الفادحة، الخطوط الضعيفة، وأخطاء بعد الافتتاح',
+  moreDetailsSub: 'تكتيك تتمرّن عليه، نسبة الغلطات الفادحة، الخطوط الضعيفة، وأخطاء بعد الافتتاح',
   punishLoading: 'بنحمّل الأخطاء…',
   lineMistakes: 'هنا لعيبة المستوى ده بيغلطوا في الخط ده (دوس عشان تتمرّن على العقاب):',
   sharedMistakes: 'أخطاء شائعة في النقلات الأولى قبل ما الخطوط تتفرّع (دوس عشان تتمرّن على العقاب):',
@@ -668,4 +668,12 @@ export const getLang = () => lang;
 export const t = () => (lang === 'ar' ? ar : en);
 /** The strings of one language, without changing the page (build scripts). */
 export const dict = (l: Lang) => (l === 'ar' ? ar : en);
-export const defaultLang = (): Lang => (navigator.language?.toLowerCase().startsWith('ar') ? 'ar' : 'en');
+/** Time zones of the Arab world: many players there keep the phone in English but read Arabic first. */
+const ARAB_ZONES = /^(Africa\/(Cairo|Algiers|Casablanca|El_Aaiun|Tripoli|Tunis|Khartoum|Nouakchott|Mogadishu|Djibouti)|Asia\/(Riyadh|Dubai|Muscat|Qatar|Bahrain|Kuwait|Baghdad|Amman|Damascus|Beirut|Aden|Gaza|Hebron))$/;
+/** The first language: Arabic when any of the device's languages is Arabic, or the device is set to an Arab time zone. */
+export const defaultLang = (): Lang => {
+  const langs = [...(navigator.languages ?? []), navigator.language ?? ''].map(l => l.toLowerCase());
+  if (langs.some(l => l.startsWith('ar'))) return 'ar';
+  try { if (ARAB_ZONES.test(Intl.DateTimeFormat().resolvedOptions().timeZone ?? '')) return 'ar'; } catch { /* no Intl */ }
+  return 'en';
+};

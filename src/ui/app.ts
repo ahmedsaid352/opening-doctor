@@ -283,7 +283,7 @@ function renderOnboard() {
   const seg = (name: string, opts: [string, string][], val: string) =>
     `<div class="seg" role="radiogroup">${opts.map(([v, l]) => `<label><input type="radio" name="${name}" value="${v}" ${v === val ? 'checked' : ''}><span>${esc(l)}</span></label>`).join('')}</div>`;
   root.innerHTML = `
-  ${topbar(esc(T.appName), stack.length > 1, gear())}
+  ${topbar(esc(T.appName), stack.length > 1, `<button class="lang-btn" data-act="lang" lang="${getLang() === 'ar' ? 'en' : 'ar'}">${getLang() === 'ar' ? 'English' : 'عربي'}</button>${gear()}`)}
   <main class="onboard">
     <section class="intro">
       <svg class="route-art" viewBox="0 0 320 120" aria-hidden="true">
@@ -304,6 +304,11 @@ function renderOnboard() {
     <p class="fine">${esc(T.notAffiliated)}</p>
   </main>`;
   bindCommon();
+  on('[data-act="lang"]', () => {
+    setLang(getLang() === 'ar' ? 'en' : 'ar');
+    void save(KEYS.settings, { lang: getLang(), theme: themeMode, sound: soundOn() });
+    render();
+  });
   // a problem with the last try: show it where the eye is (next to the name), not below the fold
   if (notice) $('.onboard .notice')?.scrollIntoView({ block: 'center' });
   $('[data-act="lichess"]')?.addEventListener('click', () => void startLichessLogin());
@@ -536,6 +541,8 @@ function renderReport() {
         <div class="chips">${chip(T.practiseOpening, 'train', `data-leak="${i + 1}"`)}${chip(T.whyNotMine(l.played), 'why', `data-why="${esc(l.drillId)}"`, 'warn')}</div></li>`).join('')}</ul>
     </section>` : ''}` : ''}
     ${leak ? '' : tactics}
+    ${openingTable('white')}
+    ${openingTable('black')}
     <section class="block punish-block" id="punish-mine" hidden></section>
     ${drillsTodayHtml(todays)}
     ${r.mainOpenings.length ? `
@@ -548,8 +555,6 @@ function renderReport() {
     </section>` : ''}
     <details class="more-details" ${leak || hero ? "" : "open"}>
     <summary><span class="md-text">${esc(T.moreDetails)}<small>${esc(T.moreDetailsSub)}</small></span></summary>
-    ${openingTable('white')}
-    ${openingTable('black')}
     ${leak ? tactics : ''}
     <section class="block blunder">
       <h3>${esc(T.blunderTitle)}</h3>
