@@ -22,5 +22,15 @@ export async function remove(key: string): Promise<void> {
 export const KEYS = {
   profile: 'ca.profile', report: 'ca.report', prevBlunder: 'ca.prevBlunder', queue: 'ca.queue',
   games: 'ca.games', reviews: 'ca.reviews', lines: 'ca.lines', tabGames: 'ca.tabGames', nodes: 'ca.nodes', pendingReviews: 'ca.pendingReviews',
-  settings: 'ca.settings', running: 'ca.running', lichessToken: 'ca.lichessToken', pkce: 'ca.pkce', ads: 'ca.ads',
+  settings: 'ca.settings', running: 'ca.running', lichessToken: 'ca.lichessToken', pkce: 'ca.pkce', ads: 'ca.ads', runCredit: 'ca.runCredit',
 } as const;
+
+/** Removes every saved key that starts with `prefix` (the per-account drill queues). */
+export async function removePrefix(prefix: string): Promise<void> {
+  if (isNative()) {
+    const { keys } = await Preferences.keys();
+    for (const k of keys) if (k.startsWith(prefix)) await Preferences.remove({ key: k });
+  } else {
+    for (const k of Object.keys(localStorage)) if (k.startsWith(prefix)) localStorage.removeItem(k);
+  }
+}

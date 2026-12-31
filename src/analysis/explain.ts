@@ -18,13 +18,13 @@ export function factText(lang: Lang, f: Fact, them = false): string {
   if (them) switch (f.id) {
     case 'F1': return lang === 'en'
       ? `After ${p.move}, your opponent's ${piece(p.piece)} on ${p.sq} was left undefended: ${p.reply} wins it.`
-      : `بعد ${iso(p.move)} الـ${piece(p.piece)} بتاع خصمك على ${iso(p.sq)} اتساب من غير حماية، و${iso(p.reply)} بتكسبه.`;
+      : `بعد ${iso(p.move)} ال${piece(p.piece)} بتاع خصمك على ${iso(p.sq)} اتساب من غير حماية، و${iso(p.reply)} بتكسبه.`;
     case 'F2': return lang === 'en'
       ? `Your opponent could have taken the ${piece(p.target)} on ${p.sq} for free with ${p.best}.`
-      : `خصمك كان ممكن ياخد الـ${piece(p.target)} على ${iso(p.sq)} ببلاش بـ${iso(p.best)}.`;
+      : `خصمك كان ممكن ياخد ال${piece(p.target)} على ${iso(p.sq)} ببلاش بـ${iso(p.best)}.`;
     case 'F3': return lang === 'en'
       ? `Your opponent moved the same ${piece(p.piece)} twice while ${p.n} pieces were still at home.`
-      : `خصمك حرّك نفس الـ${piece(p.piece)} مرتين وعنده ${iso(p.n)} قطع لسه مطلعتش.`;
+      : `خصمك حرّك نفس ال${piece(p.piece)} مرتين وعنده ${iso(p.n)} قطع لسه مطلعتش.`;
     case 'F4': return lang === 'en'
       ? `Your opponent brought the queen out early: ${p.reply} attacks her and gains time.`
       : `خصمك طلّع الوزير بدري، و${iso(p.reply)} بيهاجمه ويكسب وقت.`;
@@ -35,13 +35,13 @@ export function factText(lang: Lang, f: Fact, them = false): string {
   switch (f.id) {
     case 'F1': return lang === 'en'
       ? `After ${p.move}, your ${piece(p.piece)} on ${p.sq} was left undefended: ${p.reply} wins it.`
-      : `بعد ${iso(p.move)} الـ${piece(p.piece)} على ${iso(p.sq)} اتساب من غير حماية، و${iso(p.reply)} بتكسبه.`;
+      : `بعد ${iso(p.move)} ال${piece(p.piece)} على ${iso(p.sq)} اتساب من غير حماية، و${iso(p.reply)} بتكسبه.`;
     case 'F2': return lang === 'en'
       ? `The ${piece(p.target)} on ${p.sq} could be taken for free with ${p.best}.`
-      : `كان ممكن تاخد الـ${piece(p.target)} على ${iso(p.sq)} ببلاش بـ${iso(p.best)}.`;
+      : `كان ممكن تاخد ال${piece(p.target)} على ${iso(p.sq)} ببلاش بـ${iso(p.best)}.`;
     case 'F3': return lang === 'en'
       ? `You moved the same ${piece(p.piece)} twice while ${p.n} pieces were still at home.`
-      : `حركت نفس الـ${piece(p.piece)} مرتين وعندك ${iso(p.n)} قطع لسه مطلعتش.`;
+      : `حركت نفس ال${piece(p.piece)} مرتين وعندك ${iso(p.n)} قطع لسه مطلعتش.`;
     case 'F4': return lang === 'en'
       ? `Early queen move: ${p.reply} attacks her and gains time.`
       : `طلعت الوزير بدري، و${iso(p.reply)} بيهاجمه ويكسب وقت.`;

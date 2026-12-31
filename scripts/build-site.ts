@@ -30,7 +30,10 @@ const S = {
     home: 'Home', openings: 'Openings', lines: 'Main lines', linesSub: 'The most played continuations in master games.',
     traps: 'Traps to know', mistakes: 'Mistakes club players make here',
     mistakesSub: (n: number) => `From ${n.toLocaleString('en')} Lichess games between players rated 1100-1700, checked with Stockfish.`,
-    cta: (name: string) => `Practice the ${name} in the app`, starts: 'Starts with', games: 'of master games',
+    cta: (name: string) => `Practice the ${name} in the app`,
+    hookTitle: (name: string) => `Do you play the ${name}? See where YOU go wrong`,
+    hookBody: 'Type your Chess.com or Lichess username: we go through your last 30 games and show the exact opening move that costs you, on a board, with the fix. Free, in about a minute, no sign-up.',
+    hookUser: 'Your username', hookGo: 'Check my games', hookAlt: 'A real report: the costliest opening move in your games, and the right one', starts: 'Starts with', games: 'of master games',
     white: 'White wins', draw: 'draws', black: 'Black wins', forWhite: 'Openings for White', forBlack: 'Openings for Black',
     title: (name: string) => `${name}: main lines, traps and common mistakes | Opening Doctor`,
     desc: (name: string, idea: string) => `${name}: ${idea} Main lines from master games, the classic traps, and the mistakes club players really make, with how to punish them.`,
@@ -42,7 +45,10 @@ const S = {
     home: 'الرئيسية', openings: 'الافتتاحيات', lines: 'الخطوط الأساسية', linesSub: 'أكتر الاستمرارات اللي الأساتذة بيلعبوها.',
     traps: 'فخاخ لازم تعرفها', mistakes: 'أخطاء بيعملها لعيبة المستوى المتوسط هنا',
     mistakesSub: (n: number) => `من ${n.toLocaleString('en')} ماتش على Lichess بين لعيبة تقييمهم 1100-1700، ومتراجعة بمحرك Stockfish.`,
-    cta: (name: string) => `اتمرّن على ${name} في التطبيق`, starts: 'بيبدأ بـ', games: 'من ماتشات الأساتذة',
+    cta: (name: string) => `اتمرّن على ${name} في التطبيق`,
+    hookTitle: (name: string) => `بتلعب ${name}؟ اعرف إنت بتغلط فين`,
+    hookBody: 'اكتب اسمك على Chess.com أو Lichess: هنراجع آخر 30 ماتش ليك، ونوريك على الرقعة النقلة بالظبط اللي بتخسّرك في الافتتاح، والصح بدالها. ببلاش، في حوالي دقيقة، ومن غير تسجيل.',
+    hookUser: 'اسمك على الموقع', hookGo: 'افحص ماتشاتي', hookAlt: 'تقرير حقيقي: أغلى نقلة غلط في افتتاحياتك، والنقلة الصح', starts: 'بيبدأ بـ', games: 'من ماتشات الأساتذة',
     white: 'الأبيض بيكسب', draw: 'تعادل', black: 'الأسود بيكسب', forWhite: 'افتتاحيات للأبيض', forBlack: 'افتتاحيات للأسود',
     title: (name: string) => `${name}: الخطوط الأساسية والفخاخ والأخطاء الشائعة | دكتور الافتتاحيات`,
     desc: (name: string, idea: string) => `${name}: ${idea} الخطوط الأساسية من ماتشات الأساتذة، والفخاخ المشهورة، والأخطاء اللي اللعيبة بيعملوها فعلاً وإزاي تعاقبهم عليها.`,
@@ -81,6 +87,9 @@ h1{font-size:28px;line-height:1.25;margin:8px 0 12px}h2{font-size:20px;margin:32
 .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin:12px 0}
 ol,ul{padding-inline-start:20px}li{margin:8px 0}.moves{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:14px;color:var(--ink)}
 .cta{display:inline-block;background:var(--teal);color:#fff;text-decoration:none;padding:12px 20px;border-radius:10px;font-weight:600;margin:12px 0}
+.hook{border:2px solid var(--teal)}.hook h2{margin:0 0 8px}.hook img{display:block;width:100%;max-width:300px;height:auto;margin:8px auto 12px;border-radius:12px;border:1px solid var(--line)}
+.hook-row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.hook-row input,.hook-row select{font:inherit;padding:11px 12px;border-radius:10px;border:1px solid var(--line);background:var(--paper);color:var(--ink)}.hook-row input{flex:1;min-width:160px}.hook-row .cta{margin:0;border:0;cursor:pointer;font:inherit;font-weight:600}
+.cta.ghost{background:none;color:var(--teal);border:1px solid var(--teal)}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:8px;padding:0;list-style:none}.grid a{display:block;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px;color:var(--ink);text-decoration:none}
 .grid small{display:block;color:var(--ink2)}footer{margin-top:40px;font-size:14px;color:var(--ink2)}footer a{color:var(--ink2)}
 `;
@@ -137,7 +146,15 @@ function openingPage(o: LibOpening, l: Lang): string {
 <h1>${esc(name)}</h1>
 <p>${richText(idea)}</p>
 <p class="sub">${T.starts} <span class="moves">${mv(formatLine(o.root))}</span></p>
-<a class="cta" href="${app}">${esc(T.cta(name))}</a>
+<form class="hook card" action="/" method="get">
+<h2>${esc(T.hookTitle(name))}</h2>
+<p>${esc(T.hookBody)}</p>
+<img src="/img/report-leak-${l}.jpg" width="390" height="546" alt="${esc(T.hookAlt)}" loading="lazy">
+<div class="hook-row"><select name="site" aria-label="Site"><option value="chesscom">Chess.com</option><option value="lichess">Lichess</option></select>
+<input name="user" required dir="ltr" autocapitalize="none" spellcheck="false" placeholder="${esc(T.hookUser)}" aria-label="${esc(T.hookUser)}">
+${l === 'ar' ? '<input type="hidden" name="lang" value="ar">' : ''}<button type="submit" class="cta">${esc(T.hookGo)}</button></div>
+</form>
+<a class="cta ghost" href="${app}">${esc(T.cta(name))}</a>
 ${lines.length ? `<h2>${T.lines}</h2><p class="sub">${T.linesSub}</p><ol>${lines.map(x => `<li>${lineName(x.moves) ? `<b dir="ltr">${lineName(x.moves)}</b><br>` : ''}<span class="moves">${mv(formatLine(x.moves))}</span>${x.games ? `<br><small>${x.share < 1 ? (l === 'ar' ? 'أقل من ' : '&lt;') + pc(1) : pc(x.share)} ${T.games} · ${T.white} ${pc(x.whitePct)} · ${T.draw} ${pc(x.drawPct)} · ${T.black} ${pc(x.blackPct)}</small>` : ''}</li>`).join('')}</ol>` : ''}
 ${o.traps.length ? `<h2>${T.traps}</h2>${o.traps.map(tr => `<div class="card"><h3>${esc(libText(tr.name, l))}</h3><p class="moves">${mv(formatLine(tr.moves))}</p><p>${richText(libText(tr.idea, l))}</p></div>`).join('')}` : ''}
 ${mistakes.length ? `<h2>${T.mistakes}</h2><p class="sub">${esc(T.mistakesSub(table.games))}</p>${mistakes.map(e => `<div class="card"><p class="moves">${mv(formatLine([...e.p, e.m]))}</p><p>${richText(mistakeText(e, l))}</p></div>`).join('')}` : ''}

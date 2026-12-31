@@ -1,7 +1,7 @@
 import { Chess } from 'chess.js';
 import { inBook, isBookMove, bookMoves } from '../src/analysis/book';
 import { buildCoachReport } from '../src/analysis/coach';
-import { checkMove, creditDay, currentStreak, emptyQueue, normalizeQueue, progressOf, recordResult, startDrill, todaysDrills } from '../src/analysis/drill';
+import { checkMove, creditDay, currentStreak, dayProgress, emptyQueue, ensurePlan, normalizeQueue, progressOf, recordResult, startDrill, todaysDrills } from '../src/analysis/drill';
 import { explain, factText } from '../src/analysis/explain';
 import { detectFacts } from '../src/analysis/facts';
 import { analyseMoves, extractUserMoves, type Evaluate } from '../src/analysis/pipeline';
@@ -116,50 +116,72 @@ describe('pipeline + coach report', () => {
     expect(JSON.parse(JSON.stringify(rep)).hero.san).toBe('Ng5'); // storable
   });
 
-  it('drill: alternatives within 5% accepted, continuation, no try limit, answer shown after 3 misses, queue', async () => {
+  it('drill: another good first move is praised (no miss) but the line goes on, hints per move, no try limit, queue', async () => {
     const moves = extractUserMoves(games);
     const v = await analyseMoves(moves, { evaluate: fakeEval, cache: memoryCache(), nodes: { passA: 1, passB: 2 } });
     const rep = buildCoachReport(games, v, { site: 'chesscom', username: 'me', engine: { nps: 1, passA: 1, passB: 1, seconds: 1 } });
     const d = rep.drills[rep.hero!.drillId];
     let s = startDrill(d);
-    expect(checkMove(s, 'f1c4')).toMatchObject({ ok: true, finished: true });
+    expect(checkMove(s, 'f1c4')).toMatchObject({ ok: false, alt: true, finished: false }); // good too, but play the drill's line
+    expect(s.misses).toBe(0);
     s = startDrill(d);
+    expect(checkMove(s, 'a2a3')).toMatchObject({ ok: false });
     expect(checkMove(s, 'f1b5')).toMatchObject({ ok: true, finished: false, reply: 'a7a6' });
+    expect(s.stepMisses).toBe(0); // the hints start again at the next move
+    expect(s.misses).toBe(1); // the result still counts it
     expect(checkMove(s, 'b5a4')).toMatchObject({ ok: true, reply: 'g8f6' });
     expect(checkMove(s, 'a2a3')).toMatchObject({ ok: false, finished: false, hint: 'e1' });
     expect(checkMove(s, 'a2a3')).toMatchObject({ ok: false, finished: false });
-    expect(checkMove(s, 'a2a3')).toMatchObject({ ok: false, finished: false, answer: 'e1g1' }); // shown, never failed
+    expect(checkMove(s, 'a2a3')).toMatchObject({ ok: false, finished: false, answer: 'e1g1' }); // shown after 3 at this move, never failed
     expect(s.status).toBe('playing');
     expect(checkMove(s, 'e1g1')).toMatchObject({ ok: true });
 
     const day = 86_400_000;
     let q = emptyQueue();
     const t = new Date(2026, 11, 26, 12).getTime();
-    expect(todaysDrills(rep, q, t)[0]).toBe(rep.top3[0].drillId);
-    q = recordResult(q, d.id, false, t, d, rep);
-    expect(todaysDrills(rep, q, t)).not.toContain(d.id); // a miss comes back tomorrow, not today
-    expect(todaysDrills(rep, q, t + day)[0]).toBe(d.id); // due ones first
-    for (let i = 0; i < 6; i++) q = recordResult(q, `x${i}`, true, t);
+    const set = todaysDrills(rep, q, t);
+    expect(set[0]).toBe(rep.top3[0].drillId);
+    expect(set.length).toBeLessThanOrEqual(5);
+    q = ensurePlan(rep, q, t);
+    // a new report without the day's drills (re-analysis): the set keeps them, so the day is not counted for nothing
+    const bare = { ...rep, drills: {} };
+    expect(todaysDrills(bare, q, t)).toEqual(set);
+    expect(creditDay(recordResult(q, 'chip', true, t, d, bare), bare, t).streak.count).toBe(0);
+    // a drill outside the day's set (from a chip) does not use up the set
+    q = recordResult(q, 'chip', true, t, d, rep);
+    expect(todaysDrills(rep, q, t)).toEqual(set);
+    // a miss leaves the set and comes back tomorrow, first
+    q = recordResult(q, set[0], false, t, rep.drills[set[0]], rep);
+    expect(todaysDrills(rep, q, t)).not.toContain(set[0]);
+    expect(todaysDrills(rep, q, t + day)).toContain(set[0]);
+    expect(currentStreak(q, t)).toBe(set.length > 1 ? 0 : 1); // not done yet (unless that was the whole set)
+    // a retry the same day changes nothing
+    const first = q.results[set[0]];
+    q = recordResult(q, set[0], true, t + 60_000, rep.drills[set[0]], rep);
+    expect(q.results[set[0]]).toEqual(first);
+    for (const id of set.slice(1)) q = recordResult(q, id, true, t, rep.drills[id], rep);
     expect(todaysDrills(rep, q, t)).toEqual([]); // the day's set is done
     expect(currentStreak(q, t)).toBe(1); // and the day counts
-    // spaced repetition: clean solves push it out to 1, 3, 7 days, then it is learned
+    expect(dayProgress(rep, q, t)).toEqual({ total: set.length, played: set.length, clean: set.length - 1 });
+    // spaced repetition: clean solves on the days it is due push it out to 1, 3, 7 days, then it is learned
     let now = t + day;
-    for (const gap of [1, 3, 7]) {
-      q = recordResult(q, d.id, true, now, d, rep);
-      expect(q.results[d.id].due).toBe(new Date(2026, 11, new Date(now).getDate() + gap).getTime());
-      now = q.results[d.id].due + 9 * 3_600_000;
+    const id0 = 'chip'; // solved clean on day 1 (box 1)
+    for (const gap of [3, 7]) {
+      now = q.results[id0].due + 9 * 3_600_000;
+      q = recordResult(ensurePlan(rep, q, now), id0, true, now, d, rep);
+      expect(q.results[id0].due).toBe(new Date(2026, 11, new Date(now).getDate() + gap).getTime());
     }
-    expect(progressOf(rep, q, t + 2 * day).items.find(i => i.id === d.id)?.stage).toBe('learned');
-    // a retry the same day does not move it again
-    const before = q.results[d.id];
-    q = recordResult(q, d.id, true, before.at + 60_000, d, rep);
-    expect(q.results[d.id].box).toBe(before.box);
+    expect(progressOf(rep, q, now + 60_000).items.find(i => i.id === id0)?.stage).toBe('learned');
+    // practising it again before it is due (a chip) does not move it on
+    const box = q.results[id0].box;
+    q = recordResult(q, id0, true, now + 2 * day, d, rep);
+    expect(q.results[id0].box).toBe(box);
     // a miss starts it again
-    q = recordResult(q, d.id, false, now, d, rep);
-    expect(q.results[d.id].box).toBe(0);
+    q = recordResult(q, id0, false, now + 3 * day, d, rep);
+    expect(q.results[id0].box).toBe(0);
     // the drill is kept, so it comes back even after a new report without it
     const other = { ...rep, drills: {}, top3: [], repeated: [], weakLines: [], openingLeaks: [], hero: null };
-    expect(todaysDrills(other as typeof rep, q, now + day)).toContain(d.id);
+    expect(todaysDrills(other as typeof rep, q, now + 4 * day)).toContain(id0);
   });
 
   it('keeps the streak only for days in a row, and reads old saved queues', () => {

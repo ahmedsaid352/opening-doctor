@@ -182,9 +182,10 @@ export function punishInGames(t: PunishTable, games: GameRecord[], familyOf: (mo
   const out: Record<Color, PunishInGames[]> = { white: [], black: [] };
   for (const color of ['white', 'black'] as Color[]) {
     const list = [...stats.values()].filter(s => punisherOf(s.e) === color)
-      // what you will really meet: how often you reach it x how often club players go wrong there; the ones that
+      // what you will really meet: positions your games reach again and again, how often you reach it x how often club players go wrong there; the ones that
       // already happened in your games first
-      .sort((a, b) => b.met - a.met || b.reached * rank(b.e) - a.reached * rank(a.e));
+      // a position reached in one game only is not yet something you meet: those come last
+      .sort((a, b) => Number(b.reached >= 2) - Number(a.reached >= 2) || b.met - a.met || b.reached * rank(b.e) - a.reached * rank(a.e));
     const seen = new Set<string>();
     for (const s of list) {
       if (seen.has(s.e.k)) continue;

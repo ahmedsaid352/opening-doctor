@@ -113,7 +113,7 @@ export const LIBRARY: LibOpening[] = [
     idea: { en: 'Like the French, but the light-squared bishop gets out before ...e6. Very solid.', ar: 'زي الفرنسي، بس فيل المربعات البيضاء بيطلع قبل ...e6. متين جداً.' },
     traps: [
       { id: 'smothered', name: { en: 'Smothered mate on d6', ar: 'مات الخنق على d6' }, moves: m('e4 c6 d4 d5 Nc3 dxe4 Nxe4 Nd7 Qe2 Ngf6 Nd6#'), blunder: 9,
-        idea: { en: 'With the queen on e2, 5...Ngf6?? walks into Nd6 mate: the king is boxed in by its own pieces. Play 5...Ndf6 instead.', ar: 'والوزير على e2، النقلة 5...Ngf6?? بتدخل في كش مات Nd6: الملك محبوس بقطعه. العب 5...Ndf6 بدلها.' } },
+        idea: { en: 'With the queen on e2, 5...Ngf6?? walks into Nd6 mate: the king is boxed in by its own pieces. Play 5...Ndf6 instead.', ar: 'لما الوزير الأبيض يقف على e2، النقلة 5...Ngf6?? بتدخل في كش مات Nd6: الملك محبوس بقطعه. العب 5...Ndf6 بدلها.' } },
     ],
   },
   {

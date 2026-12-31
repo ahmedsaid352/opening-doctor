@@ -1,10 +1,10 @@
 # Google Play listing: Opening Doctor
 
-Category: Games > Board. Tags: chess, education. Contains ads: yes. In-app purchases: no.
+Category: App > Education (chosen in Play Console 31 Dec 2026). Tags: chess, education. Contains ads: yes. In-app purchases: no.
 Target audience: 13+ (do NOT join "Designed for Families"). Package: app.chessanalyzer.coach (stays; users never see it)
 
 ## English (en-US)
-**Title (≤30):** Opening Doctor: Chess Coach
+**Title (≤30):** Opening Doctor - Chess Coach
 **Short description (≤80):** Find the opening move that keeps costing you games, and learn to punish theirs.
 
 **Full description:**
@@ -16,9 +16,10 @@ What you get:
 • An openings library: 18 openings, the main lines masters play, the classic traps, and a short course for each.
 • Win, draw and loss for every opening you play, as White and as Black.
 • Analyze any single game move by move and try your own ideas on the board.
+• My mistakes: the positions you got wrong come back as drills on a smart schedule, with a daily streak.
 
-Free, with no subscription and no daily limit. The analysis runs on your phone; your games are not uploaded to us.
-Free software under GPL-3.0, powered by the Stockfish engine. Source code: https://github.com/ahmedsaid352/opening-doctor
+Free with ads, no subscription. A short video ad unlocks each new analysis; games you already analyzed open any time. The analysis runs on your phone; your games are not uploaded to us.
+Free software under GPL-3.0, powered by the Stockfish engine.
 
 Not affiliated with Chess.com or Lichess.
 
@@ -35,9 +36,10 @@ Not affiliated with Chess.com or Lichess.
 • مكتبة افتتاحيات: 18 افتتاح، وأهم خطوط الأساتذة، والفخاخ المشهورة، وكورس قصير لكل افتتاح.
 • المكسب والتعادل والخسارة لكل افتتاح بالأبيض وبالأسود.
 • حلّل أي ماتش نقلة بنقلة، وجرّب أفكارك على الرقعة.
+• غلطاتي: المواقف اللي غلطت فيها بترجعلك كتمارين في مواعيد ذكية، ومعاها سلسلة يومية.
 
-مجاني، من غير اشتراك ولا حد يومي. التحليل بيحصل على موبايلك، وماتشاتك مش بتترفع عندنا.
-برنامج حر برخصة GPL-3.0 وبيستخدم محرك Stockfish. الكود: https://github.com/ahmedsaid352/opening-doctor
+مجاني بإعلانات، من غير اشتراك. إعلان فيديو قصير قبل كل تحليل جديد، والماتشات اللي اتحللت قبل كده بتفتح في أي وقت. التحليل بيحصل على موبايلك، وماتشاتك مش بتترفع عندنا.
+برنامج حر برخصة GPL-3.0 وبيستخدم محرك Stockfish.
 
 التطبيق مش تابع لـ Chess.com ولا Lichess.
 

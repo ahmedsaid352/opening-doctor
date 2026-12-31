@@ -263,6 +263,8 @@ export function buildCoachReport(
     for (const v of vs) { const f = openingOf.get(v.gameId)!; famCount.set(f, (famCount.get(f) ?? 0) + 1); }
     const family = [...famCount.entries()].sort((a, b) => b[1] - a[1])[0][0];
     const fs = famStat.get(`${v0.color}|${family}`) ?? { games: gameIds.length, score: 0 };
+    // an opening played once is not a habit: its mistake stays a drill, but it is not called a leak
+    if (fs.games < 2) continue;
     const d = makeDrill(k, groups.get(k) ?? vs);
     openingLeaks.push({
       family, color: v0.color, familyGames: fs.games, familyScore: fs.score, moveNumber: v0.moveNumber, played: v0.san,
@@ -278,7 +280,8 @@ export function buildCoachReport(
   // only accuse an opening the user played enough to judge (the table says so too), when there is one
   const painSorted = [...pain.entries()].sort((a, b) => b[1] - a[1]);
   const enough = painSorted.filter(([k]) => (famStat.get(k)?.games ?? 0) >= MIN_GAMES && openingLeaks.some(l => `${l.color}|${l.family}` === k));
-  const worstFam = (enough[0] ?? painSorted[0])?.[0];
+  const twice = painSorted.filter(([k]) => (famStat.get(k)?.games ?? 0) >= 2);
+  const worstFam = (enough[0] ?? twice[0])?.[0];
   const inFam = openingLeaks.filter(l => `${l.color}|${l.family}` === worstFam);
   // a repeated mistake is a habit worth the headline; a one-off is only used when nothing repeats
   const lead = inFam.filter(l => l.moveNumber <= LEAD_MOVES && l.count >= 2)[0] ?? inFam.filter(l => l.count >= 2)[0]

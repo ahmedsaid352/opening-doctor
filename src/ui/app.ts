@@ -3,7 +3,7 @@ import { App as CapApp } from '@capacitor/app';
 import { Chess } from 'chess.js';
 import { isBookMove } from '../analysis/book';
 import { buildCoachReport, type CoachReport, type Drill, type MainOpening } from '../analysis/coach';
-import { checkMove, creditDay, currentStreak, dayOf, drillById, normalizeQueue, progressOf, recordResult, startDrill, todaysDrills, emptyQueue, LEARNED_BOX, type DrillState, type QueueState } from '../analysis/drill';
+import { checkMove, creditDay, currentStreak, dayOf, dayProgress, drillById, ensurePlan, normalizeQueue, progressOf, recordResult, startDrill, todaysDrills, emptyQueue, LEARNED_BOX, type DrillState, type QueueState } from '../analysis/drill';
 import { factText, lineText } from '../analysis/explain';
 import { bookLines, diverseLines, diverseTopLines, explorer, formatLine, lineFit, ownBranch, uciToSan, type LinesResult, type PopularLine } from '../analysis/lines';
 import { analyseMoves, extractUserMoves, type Progress } from '../analysis/pipeline';
@@ -20,14 +20,14 @@ import { workerPort } from '../engine/workerPort';
 import { fetchGames } from '../fetch';
 import { positionKey } from '../games/position';
 import { FetchError, type Color, type GameRecord, type Site, type TimeClass } from '../games/types';
-import { sanSound, setSoundOn, soundOn } from './sound';
+import { sanSound, setSoundOn, sound, soundOn } from './sound';
 import { ANONYMOUS } from '../fetch/lichess';
 import { keepAwake } from '../platform/awake';
 import { blockPassLeft, freeReviewLeft, initAds, isTestAds, useBlockPass, lastAdError, privacyOptionsAvailable, showPrivacyOptions, showRewarded, useFreeReview } from '../platform/ads';
 import { listenLichessLogin, startLichessLogin } from '../platform/lichessLogin';
 import { httpGet, isNative } from '../platform/native';
-import { KEYS, load, remove, save } from '../platform/storage';
-import { classify, type OpeningStat } from '../stats/openings';
+import { KEYS, load, remove, removePrefix, save } from '../platform/storage';
+import { buildReport, classify, type OpeningReport, type OpeningStat } from '../stats/openings';
 import { explainMove } from '../analysis/moveIdeas';
 import { Board, type Arrow } from './board';
 import { defaultLang, getLang, setLang, t, type Lang } from './i18n';
@@ -76,6 +76,16 @@ let stack: Screen[] = [];
 let boards: Board[] = [];
 let abort: AbortController | null = null;
 let notice = '';
+/** Each account keeps its own drills and streak (a friend's report must not take over yours). */
+const queueKey = (site = report?.site ?? profile.site, user = report?.username ?? profile.username) => `${KEYS.queue}:${site}:${user.toLowerCase()}`;
+/** The saved drills of the account on screen; the one queue of older versions goes to the first account that opens. */
+async function loadQueue(): Promise<QueueState> {
+  const own = await load<Partial<QueueState> | null>(queueKey(), null);
+  if (own) return normalizeQueue(own);
+  const old = await load<Partial<QueueState> | null>(KEYS.queue, null);
+  if (old) { await save(queueKey(), old); await remove(KEYS.queue); }
+  return normalizeQueue(old);
+}
 /** bumps on every render, so timers and engine answers from a screen that is gone do nothing */
 let epoch = 0;
 
@@ -98,6 +108,12 @@ function uiBack() {
 }
 
 function back(): boolean {
+  if (stack[stack.length - 1] === 'drill' && celebrate) {
+    const show = celebrate; celebrate = null;
+    // stay on the drill screen for the day's screen (a browser back has already left its history entry: put it back)
+    if (!isNative()) history.pushState({ app: stack.length }, '');
+    show(); return true;
+  }
   if (stack[stack.length - 1] === 'progress') { abort?.abort(); }
   if (stack.length <= 1) return false;
   const left = stack.pop();
@@ -249,13 +265,78 @@ async function judgeAt(fenBefore: string, uci: string): Promise<ReviewedMove | n
   return judgeMove(fenBefore, mv, pre, post, { ply, book: isBookMove(positionKey(fenBefore), mv.san), prevCls: null });
 }
 const GOODISH: ReviewClass[] = ['brilliant', 'great', 'best', 'excellent', 'book'];
+
+/**
+ * The line to study for an opening leak, checked by the deep engine (the same judge as the game review): from the
+ * fix on, it ends before the first move that is not excellent, so the app never teaches a move it would call
+ * "good, X was better". Done once per leak, then saved.
+ */
+/** The user's real game behind a leak, opened on the first move the corrected line changes. */
+function leakGame(l: CoachReport['openingLeaks'][number], notes: Record<number, unknown>): { id: string; ply: number } | undefined {
+  const g = games.find(x => x.userColor === l.color && [...l.prefix, l.played].every((m, k) => x.moves[k] === m));
+  if (!g) return undefined;
+  const at = Object.keys(notes).map(Number);
+  return { id: g.id, ply: (at.length ? Math.min(...at) : l.prefix.length) + 1 };
+}
+const LINE_CHECK_KEY = 'ca.lineCheck';
+type LineNotes = CoachReport['openingLeaks'][number]['yours'];
+let lineChecks: Record<string, { line: string[]; notes: LineNotes }> | null = null;
+async function verifiedLine(l: CoachReport['openingLeaks'][number], onStep: (done: number, total: number) => void): Promise<{ line: string[]; notes: LineNotes }> {
+  lineChecks ??= await load<Record<string, { line: string[]; notes: LineNotes }>>(LINE_CHECK_KEY, {});
+  const key = `v2|${l.drillId}|${l.practice.join(' ')}`;
+  const hit = lineChecks[key];
+  if (hit?.line) return hit;
+  let moves = [...l.practice];
+  let notes: LineNotes = { ...l.yours };
+  const mine = (i: number) => (i % 2 === 0) === (l.color === 'white');
+  // the fix move and the answer to it always stay: the line is about that move
+  let keep = Math.min(moves.length, Math.max(0, l.focusPly) + 2);
+  // every move of the user's side is book or (nearly) the best, from move 1: a move of the user's own game that the
+  // engine calls only "good" is replaced by the best one, and the line goes on with the engine's line from there;
+  // the opponent's moves before the fix are what really happened. After the fix, the line ends before the first
+  // move (of either side) that is not excellent.
+  const fenAt = (i: number) => { const c = new Chess(); for (const m of moves.slice(0, i)) c.move(m); return c.fen(); };
+  const todo = () => moves.map((_, i) => i).filter(i => (i >= keep || mine(i)) && !isBookMove(positionKey(fenAt(i)), moves[i]));
+  let total = todo().length, done = 0;
+  for (let i = 0; i < moves.length; i++) {
+    if (i < keep && !mine(i)) continue;
+    const fen = fenAt(i);
+    if (isBookMove(positionKey(fen), moves[i])) continue;
+    onStep(done, Math.max(total, done + 1));
+    let j: ReviewedMove | null = null;
+    try { const mv = new Chess(fen).move(moves[i]); j = await judgeAt(fen, mv.lan); } catch { j = null; }
+    done++;
+    if (!j) break; // no engine: keep the line as it is
+    if (GOODISH.includes(j.cls)) continue;
+    if (i >= keep || !j.bestSan) { moves = moves.slice(0, i); break; }
+    // a move of the user's own game before the fix that is not the best: learn the best one instead
+    const c = new Chess(fen), rest: string[] = [];
+    for (const u of j.bestLine.length ? j.bestLine : [j.bestUci]) {
+      if (i + rest.length >= 20) break;
+      try { rest.push(c.move({ from: u.slice(0, 2), to: u.slice(2, 4), promotion: (u[4] as never) || 'q' }).san); } catch { break; }
+    }
+    if (!rest.length) { moves = moves.slice(0, i); break; }
+    const played = moves[i];
+    moves = [...moves.slice(0, i), ...rest];
+    // the game's notes after this move are about other positions now
+    notes = Object.fromEntries(Object.entries(notes).filter(([k]) => Number(k) < i));
+    notes[i] = { san: played, cls: j.cls as never };
+    keep = Math.min(moves.length, i + 2);
+    total = done + todo().filter(k => k > i).length;
+  }
+  const out = { line: moves, notes };
+  lineChecks[key] = out;
+  void save(LINE_CHECK_KEY, lineChecks);
+  return out;
+}
 const noteCls = (c: string) => (c === 'ok' ? t().notBestMove : t().cls[c as ReviewClass] ?? c);
 /** A short verdict under the board: badge, move, class and one line of why (and the punishment when bad). */
 function verdictHtml(cls: ReviewClass, san: string, m?: ReviewedMove, why?: string): string {
   const T = t();
   const bad = BAD.includes(cls);
+  // an inaccuracy is "not a disaster": a line about pieces lost under it would contradict its own label
   return `<div class="verdict cls-edge-${cls}"><p class="mc-head">${clsBadge(cls)}<b>${ltr(san)}</b> <span>${esc(T.cls[cls])}</span></p>
-    <p class="mc-why">${rich(why ?? T.clsWhy[cls])}</p>${m && bad ? `<p class="mc-punish">${esc(punishText(m))}</p>` : ''}</div>`;
+    <p class="mc-why">${rich(why ?? T.clsWhy[cls])}</p>${m && bad && cls !== 'inaccuracy' ? `<p class="mc-punish">${esc(punishText(m))}</p>` : ''}</div>`;
 }
 /** "A known move: it brings out a knight and attacks the pawn on e5." for a move of a line we teach. */
 function ideaText(cls: ReviewClass, fen: string, san: string, prevSan?: string, prevFen?: string): string | undefined {
@@ -341,6 +422,22 @@ function renderOnboard() {
 
 // ---------- progress / analysis run ----------
 let progressState = { step: 'fetch' as 'fetch' | 'engine' | 'A' | 'B', games: 0, done: 0, total: 0, eta: null as number | null };
+/** What the games already say while the engine works (no engine needed): shown one by one during the wait. */
+let waitFacts: { list: string[]; at: number; shown: number } | null = null;
+function makeWaitFacts(rep: OpeningReport): string[] {
+  const T = t(), out: string[] = [];
+  const all: OpeningStat[] = [];
+  for (const c of ['white', 'black'] as Color[]) {
+    const top = rep.byColor[c].openings.filter(o => o.games >= 2)[0];
+    if (top) out.push(T.waitTop(c === 'white', openingName(top.name), top.games, top.winPct));
+    all.push(...rep.byColor[c].openings.filter(o => o.games >= 3));
+  }
+  const best = [...all].sort((a, b) => b.winPct - a.winPct)[0], worst = [...all].sort((a, b) => a.winPct - b.winPct)[0];
+  if (best && best.winPct >= 50) out.push(T.waitBest(openingName(best.name), best.color === 'white', best.winPct));
+  if (worst && worst !== best && worst.winPct < 50) out.push(T.waitWorst(openingName(worst.name), worst.color === 'white', worst.winPct, worst.games));
+  if (out.length) out.push(T.waitTease);
+  return out;
+}
 
 function renderProgress() {
   const T = t(), p = progressState;
@@ -356,6 +453,13 @@ function renderProgress() {
     <p class="sub">${p.step === 'fetch' ? esc(T.fetched(p.games)) : p.total ? esc(T.movesChecked(p.done, p.total)) : ''}</p>
     <div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}"><i style="inline-size:${p.step === 'fetch' || p.step === 'engine' ? 8 : pct}%"></i></div>
     <p class="eta">${p.eta !== null && p.step !== 'fetch' ? esc(T.eta(p.eta)) : ''}</p>
+    ${(() => {
+      // findings from the games, one more every few seconds (the newest fades in once)
+      if (!waitFacts || p.step === 'fetch') return '';
+      const n = Math.min(waitFacts.list.length, 1 + Math.floor((Date.now() - waitFacts.at) / 3500));
+      const fresh = n > waitFacts.shown; waitFacts.shown = n;
+      return `<ul class="wait-facts"><li class="wf-title">${esc(T.waitTitle)}</li>${waitFacts.list.slice(0, n).map((f, i) => `<li class="${fresh && i === n - 1 ? 'new' : ''}">${esc(f)}</li>`).join('')}</ul>`;
+    })()}
     <p class="fine">${esc(T.keepOpen)}</p>
     <button class="ghost-btn" data-act="cancel">${esc(T.cancel)}</button>
   </main>`;
@@ -372,11 +476,13 @@ let runCredit = false;
 /** The Analyze and "check new games" buttons: through the ad gate, unless this run was already paid for. */
 function gatedRun() {
   if (runCredit) { void runAnalysis(); return; }
-  void adGate('report', () => { runCredit = true; void runAnalysis(); });
+  // the credit is kept (saved) until a report comes out: a fetch that fails, then a reload, does not use up the free run
+  void adGate('report', () => { runCredit = true; void save(KEYS.runCredit, true); void runAnalysis(); });
 }
 
 async function runAnalysis() {
   progressState = { step: 'fetch', games: 0, done: 0, total: 0, eta: null };
+  waitFacts = null;
   go('progress');
   // if the page is closed or reloaded now, the next start says so (the saved positions make the rerun quick)
   void save(KEYS.running, true);
@@ -392,6 +498,7 @@ async function runAnalysis() {
       onProgress: p => updateProgress({ games: p.games }),
     }, { get: httpGet(), lichessToken: token ?? undefined });
     if (!fetched.length) throw new FetchError('network', 'none');
+    try { const list = makeWaitFacts(buildReport(fetched)); waitFacts = list.length ? { list, at: Date.now(), shown: 0 } : null; } catch { waitFacts = null; }
     updateProgress({ step: 'engine' });
     const first = new UciEngine(workerPort());
     engines.push({ e: first, busy: 0 });
@@ -422,7 +529,9 @@ async function runAnalysis() {
     report = rep;
     games = fetched;
     await save(KEYS.report, rep);
-    runCredit = false; // done: the next run is a new one
+    queue = await loadQueue();
+    runCredit = false; void remove(KEYS.runCredit); // done: the next run is a new one
+    // no story after the wait: the findings were shown while it loaded, the report comes straight away (owner)
     await save(KEYS.games, fetched);
     stack = ['report'];
     render();
@@ -468,19 +577,32 @@ function openingTable(color: Color) {
   const T = t();
   const c = report!.openings.byColor[color];
   if (!c.overall.games) return '';
-  const rows = c.openings.map(o => `
+  // an opening played once tells nothing yet: those go in one folded row instead of a 0% or 100% line each
+  const once = c.openings.filter(o => o.games < 2);
+  const rows = c.openings.filter(o => o.games >= 2).map(o => `
     <tr${o.smallSample ? ' class="small"' : ''}>
       <th scope="row">${nm(o.name, o.theirs)}${o.smallSample ? `<small>${esc(T.smallSample)}</small>` : ''}${bars(o)}</th>
       <td>${ltr(o.games)}</td><td>${ltr(o.winPct + '%')}</td><td>${ltr(o.drawPct + '%')}</td><td>${ltr(o.lossPct + '%')}</td>
     </tr>`).join('');
-  return `<section class="block"><h3>${esc(color === 'white' ? T.asWhite : T.asBlack)} <span class="count">${ltr(c.overall.games)}</span></h3>
-    <div class="table-wrap"><table><thead><tr><th>${esc(T.opening)}</th><th>${esc(T.gamesShort)}</th><th>${esc(T.win)}</th><th>${esc(T.draw)}</th><th>${esc(T.loss)}</th></tr></thead><tbody>${rows}</tbody></table></div><p class="fine">${esc(T.scoreNote)}</p></section>`;
+  // one line first (won / drew / lost, the strongest and weakest opening); the full table is one tap away
+  const two = c.openings.filter(o => o.games >= 3);
+  const weak = [...two].sort((a, b) => a.winPct - b.winPct)[0], strong = [...two].sort((a, b) => b.winPct - a.winPct)[0];
+  const o = c.overall;
+  return `<section class="block" id="s-${color}"><h3>${esc(color === 'white' ? T.asWhite : T.asBlack)} <span class="count">${ltr(c.overall.games)}</span></h3>
+    <p class="tbl-line">${esc(T.tableLine(o.win, o.draw, o.loss))}</p>${bars(o)}
+    ${strong && strong.winPct >= 50 ? `<p class="small tbl-good">${esc(T.tableStrong(openingName(strong.name), strong.winPct))}</p>` : ''}
+    ${weak && weak !== strong && weak.winPct < 50 ? `<p class="small tbl-weak">${esc(T.tableWeak(openingName(weak.name), weak.winPct, weak.games))}</p>` : ''}
+    <details class="tbl"><summary>${esc(T.showTable)}</summary>
+    ${rows ? `<div class="table-wrap"><table><thead><tr><th>${esc(T.opening)}</th><th>${esc(T.gamesShort)}</th><th>${esc(T.win)}</th><th>${esc(T.draw)}</th><th>${esc(T.loss)}</th></tr></thead><tbody>${rows}</tbody></table></div>` : ''}
+    ${once.length ? `<details class="once"><summary>${esc(T.playedOnce(once.length))}</summary><p class="small">${once.map(o => nm(o.name, o.theirs)).join(' · ')}</p></details>` : ''}
+    </details>
+</section>`;
 }
 
 function topItemText(it: CoachReport['top3'][number]): string {
   const T = t();
   if (it.kind === 'repeat') return T.topRepeat(it.params);
-  if (it.kind === 'line') return T.topLine(openingName(it.opening), it.params);
+  if (it.kind === 'line') return T.topLine(openingName(it.opening), { ...it.params, scorePct: openingWin(it.color, it.opening, Number(it.params.scorePct)) });
   if (it.kind === 'fact') return T.topFact(it.params);
   return T.topSingle(it.params);
 }
@@ -507,16 +629,179 @@ function gameRow(g: GameRecord): string {
   </button></li>`;
 }
 
+/** The win % the tables show for an opening (or one of its lines), so every number on the report agrees. */
+function openingWin(color: Color | undefined, name: string, fallback: number): number {
+  const by = report?.openings.byColor;
+  if (!by) return fallback;
+  for (const c of (color ? [color] : ['white', 'black']) as Color[]) for (const o of by[c].openings) {
+    if (o.name === name) return o.winPct;
+    const v = o.variations.find(x => x.name === name);
+    if (v) return v.winPct;
+  }
+  return fallback;
+}
+
+/**
+ * The diagnosis in a few lines above the report (the owner's sections stay below, in their order): what costs you
+ * in the opening, and where you do well. Each line jumps to its section.
+ */
+/** A new report starts with its story (once): who you are, your mistake, what it costs, the fix, then try it. */
+let storyPending = false;
+function showStory(r: CoachReport) {
+  const T = t(), leak = r.openingLeaks[0];
+  if (!leak) return;
+  const d = r.drills[leak.drillId];
+  if (!d) return;
+  const bookUci = (() => { try { return new Chess(d.fen).move(leak.bookMove).lan; } catch { return ''; } })();
+  const cards = [
+    // no "who you are" card: the wait screen already showed what you play, the story starts with the mistake
+    { k: 'mistake', h: T.stMistakeTitle, body: [T.stMistake(openingName(leak.family), leak.color === 'white', leak.moveNumber, leak.played, leak.count)], board: 'played' },
+    { k: 'cost', h: T.stCostTitle, big: leak.count > 1 ? `${leak.lost}/${leak.count}` : `${Math.max(1, Math.round(leak.avgLoss))}%`, body: [leak.count > 1 ? T.stCostLost(leak.lost, leak.count) : '', T.stCostDrop(Math.max(1, Math.round(leak.avgLoss)))].filter(Boolean), board: '' },
+    { k: 'fix', h: T.stFixTitle, body: [T.stFix(leak.bookMove)], board: 'best' },
+    { k: 'go', h: T.stGoTitle, body: [T.stGo], board: '' },
+  ];
+  let i = 0;
+  const el = document.createElement('div');
+  el.className = 'story'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-modal', 'true');
+  root.appendChild(el);
+  const close = () => { el.remove(); };
+  const draw = () => {
+    const c = cards[i];
+    el.innerHTML = `<div class="st-dots">${cards.map((_, j) => `<i class="${j <= i ? 'on' : ''}"></i>`).join('')}</div>
+      <button class="st-skip ghost-btn" data-st="skip">${esc(T.stSkip)}</button>
+      <section class="st-card st-${c.k}">
+        <h2>${esc(c.h)}</h2>
+        ${'big' in c && c.big ? `<p class="st-big">${ltr(c.big)}</p>` : ''}
+        ${c.board ? '<div class="st-board" id="st-board"></div>' : ''}
+        ${c.body.map(b => `<p>${rich(b)}</p>`).join('')}
+      </section>
+      <div class="st-btns">${i < cards.length - 1
+        ? `<button class="primary" data-st="next">${esc(T.stNext)}</button>`
+        : `<button class="primary" data-st="try">${esc(T.stTry)}</button><button class="ghost-btn" data-st="report">${esc(T.stReport)}</button>`}</div>`;
+    if (c.board) {
+      const b = new Board(el.querySelector<HTMLElement>('#st-board')!, { orientation: leak.color, label: c.h });
+      b.setFen(d.fen);
+      b.setArrows(c.board === 'played' || !bookUci ? [{ from: d.playedUci.slice(0, 2), to: d.playedUci.slice(2, 4), color: 'played' }] : [{ from: bookUci.slice(0, 2), to: bookUci.slice(2, 4), color: 'best' }]);
+      boards.push(b);
+    }
+    el.querySelector<HTMLElement>('[data-st="skip"]')!.onclick = close;
+    el.querySelector<HTMLElement>('[data-st="next"]')?.addEventListener('click', () => { i++; draw(); });
+    el.querySelector<HTMLElement>('[data-st="report"]')?.addEventListener('click', close);
+    el.querySelector<HTMLElement>('[data-st="try"]')?.addEventListener('click', () => { close(); root.querySelector<HTMLElement>('[data-leak="0"]')?.click(); });
+  };
+  draw();
+}
+
+/** A line's name kept short for the summary: the last, most precise part, without "Variation" or "Line"
+ * ("Giuoco Piano, Italian Four Knights Variation" → "Italian Four Knights"). */
+function shortLine(v: string): string {
+  const last = v.split(/[,:]\s*/).map(x => x.trim()).filter(Boolean).pop() ?? '';
+  const short = last.replace(/\s+(Variation|Line)$/i, '').trim();
+  return getLang() === 'ar' ? AR_LINES[short] ?? short : short;
+}
+/** Arabic names of the lines players at 900-1600 meet most (a name with no entry stays in English). */
+const AR_LINES: Record<string, string> = {
+  Advance: 'خط التقدم', Exchange: 'خط التبادل', Classical: 'الخط الكلاسيكي', Main: 'الخط الرئيسي', 'Two Knights': 'خط الحصانين',
+  'Italian Four Knights': 'الأحصنة الأربعة الإيطالي', 'Four Knights': 'الأحصنة الأربعة', 'Fried Liver Attack': 'هجوم الكبدة المقلية',
+  'Traxler Counterattack': 'هجوم تراكسلر المضاد', 'Knight Attack': 'هجوم الحصان', 'Evans Gambit': 'جامبيت إيفانز', 'Giuoco Pianissimo': 'جوكو بيانيسيمو',
+  'Giuoco Piano': 'جوكو بيانو', 'Panov Attack': 'هجوم بانوف', 'Panov-Botvinnik Attack': 'هجوم بانوف بوتفينيك', 'Two Knights Attack': 'هجوم الحصانين',
+  'Ulysses Gambit': 'جامبيت يوليسيس', 'Fantasy': 'خط الفانتازيا', 'Tartakower': 'خط تارتاكوفر', 'Karpov': 'خط كاربوف', 'Bronstein-Larsen': 'خط برونشتاين لارسن',
+  'Accelerated London System': 'لندن المبكر', 'London System': 'نظام لندن', 'Jobava London System': 'لندن جوبافا', 'Accelerated Dragon': 'التنين المبكر',
+  Dragon: 'خط التنين', Najdorf: 'خط نايدورف', Alapin: 'خط ألابين', 'Closed': 'الخط المغلق', 'Open': 'الخط المفتوح', 'Smith-Morra Gambit': 'جامبيت سميث مورا',
+  'Grand Prix Attack': 'هجوم الجراند بري', Rossolimo: 'خط روسوليمو', 'Morphy Defense': 'دفاع مورفي', 'Berlin Defense': 'الدفاع البرليني',
+  'Scotch Gambit': 'الجامبيت الاسكتلندي', 'Mieses': 'خط ميسيس', 'Winawer': 'خط فيناور', Tarrasch: 'خط تاراش', Rubinstein: 'خط روبنشتاين',
+  'Mainline': 'الخط الرئيسي', 'Modern': 'الخط الحديث', 'Old Main Line': 'الخط الرئيسي القديم', 'Hennig-Schara Gambit': 'جامبيت هينيج شارا',
+  'Albin Countergambit': 'جامبيت ألبين المضاد', 'Slav Defense': 'الدفاع السلافي', 'Baltic Defense': 'دفاع البلطيق', 'Marshall Defense': 'دفاع مارشال',
+  'Chigorin Defense': 'دفاع تشيجورين', 'Stonewall Attack': 'هجوم الجدار الحجري', 'Stonewall': 'الجدار الحجري', 'Wing Gambit': 'جامبيت الجناح',
+  'Blackmar-Diemer Gambit': 'جامبيت بلاكمار ديمر', 'Steinitz Defense': 'دفاع شتاينتز', 'Philidor Defense': 'دفاع فيليدور', 'Hungarian Defense': 'الدفاع المجري',
+  'Lolli Attack': 'هجوم لولي', 'Max Lange Attack': 'هجوم ماكس لانج', 'Scandinavian Defense': 'الدفاع الإسكندنافي', 'Modern Variation': 'الخط الحديث',
+  'Caro-Kann Defense': 'دفاع كارو كان', 'Hillbilly Attack': 'هجوم هيلبيلي', 'Breyer': 'خط براير', 'Rousseau Gambit': 'جامبيت روسو',
+};
+
+function summaryHtml(r: CoachReport, leaks: CoachReport['openingLeaks']): string {
+  // short on purpose (half a screen): the good news first, then one row per opening. An opening with several lines
+  // that cost you says so in one row, each line a button that opens it to study. No move numbers or notation:
+  // without a board they mean nothing (the sections below show the moves).
+  const T = t();
+  const lineOf = (l: CoachReport['openingLeaks'][number]) => {
+    // the line by its name (Ulysses Gambit), or, with no name of its own, by the move that starts it (2.f4 line)
+    const tag = classify(l.prefix);
+    if (!tag) return '';
+    const at = tag.variation ? tag.ply - 1 : Math.min(l.prefix.length - 1, tag.ply);
+    const san = l.prefix[at];
+    if (!san) return tag.variation;
+    const num = `${Math.floor(at / 2) + 1}.${at % 2 ? '..' : ''}${san}`;
+    void num;
+    // no move text under it (without a board it means nothing): the name, or "a rare line" when it has none
+    return shortLine(tag.variation) || T.sumRareLine;
+  };
+  // one entry per opening, one per line inside it (two mistakes in the same line are one line to study)
+  const groups = new Map<string, { l: CoachReport['openingLeaks'][number]; line: string }[]>();
+  for (const l of leaks.slice(0, 5)) {
+    const k = `${l.color}|${l.family}`, line = lineOf(l), g = groups.get(k) ?? [];
+    if (!g.some(x => x.line === line)) g.push({ l, line });
+    groups.set(k, g);
+  }
+  const row = (ls: { l: CoachReport['openingLeaks'][number]; line: string }[]) => {
+    const f = ls[0].l, games_ = ls.reduce((n, x) => n + x.l.count, 0), lost = ls.reduce((n, x) => n + x.l.lost, 0);
+    const lines = ls.map(x => {
+      const [name, hint = ''] = x.line.split('\u0000');
+      return `<button class="line-chip" data-leak="${r.openingLeaks.indexOf(x.l)}"><span class="lc-t"><bdi>${esc(name || T.sumStudy)}</bdi>${hint ? `<small>${rich(hint)}</small>` : ''}</span><span class="lc-go">${esc(T.sumFixGame)} <span aria-hidden="true">‹</span></span></button>`;
+    }).join('');
+    return `<li class="sum-row">
+      <p class="sum-name"><b>${nm(f.family)}</b> <span>${esc(f.color === 'white' ? T.asWhite : T.asBlack)}</span></p>
+      <p class="small">${esc(ls.length > 1 ? T.sumManyLines(ls.length) : T.sumOneLine)}${games_ > 1 && lost ? ` ${esc(T.sumLostOf(lost, games_))}` : ''}</p>
+      <div class="sum-lines">${lines}</div>
+      </li>`;
+  };
+  const gs = [...groups.values()];
+  const shown = gs.slice(0, 2).map(row), rest = gs.slice(2).map(row);
+  const all = (['white', 'black'] as Color[]).flatMap(c => r.openings.byColor[c].openings.filter(o => o.games >= 3));
+  const worst = [...all].sort((a, b) => a.winPct - b.winPct)[0], best = [...all].sort((a, b) => b.winPct - a.winPct)[0];
+  if (worst && worst.winPct < 50 && !gs.some(g => g[0].l.family === worst.name && g[0].l.color === worst.color)) {
+    const mi = r.mainOpenings.findIndex(o => o.family === worst.name && o.color === worst.color);
+    const lib = LIBRARY.find(o => o.name === worst.name);
+    const lost = games.find(g => g.userColor === worst.color && g.outcome === 'loss' && (r.gameStats[g.id]?.opening || classify(g.moves)?.family) === worst.name);
+    const attr = mi >= 0 ? `data-lines="${mi}"` : lib ? `data-open="${lib.id}"` : '';
+    const it = `<li class="sum-row"><p class="sum-name"><b>${nm(worst.name)}</b> <span>${esc(worst.color === 'white' ? T.asWhite : T.asBlack)}</span></p>
+      <p class="small">${esc(T.sumWorstWhy(Math.round(worst.winPct), worst.games))}</p>
+      ${attr ? `<div class="sum-lines"><button class="line-chip" ${attr}><span class="lc-t"><bdi>${esc(T.sumStudyOpening)}</bdi></span><span class="lc-go">${esc(T.sumStudyShort)} <span aria-hidden="true">‹</span></span></button></div>` : ''}
+      ${lost ? `<button class="ex-link" data-game="${esc(lost.id)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4z M9 9l6 3-6 3z"/></svg>${esc(T.sumExample)}</button>` : ''}</li>`;
+    (shown.length < 2 ? shown : rest).push(it);
+  }
+  if (!shown.length) return '';
+  const good = best && best.winPct >= 50 ? `<p class="sum-good">${esc(T.sumBest(openingName(best.name), best.color === 'white', best.winPct))}</p>` : '';
+  return `<section class="summary">${good}<h2>${esc(T.sumTitle(shown.length))}</h2><ol class="sum-list">${shown.join('')}</ol>
+    ${rest.length ? `<ol class="sum-list sum-rest" hidden>${rest.join('')}</ol><button class="sum-toggle" data-more="${esc(T.sumMore(rest.length))}" data-less="${esc(T.sumLess)}" aria-expanded="false">${esc(T.sumMore(rest.length))}<span aria-hidden="true">⌄</span></button>` : ''}</section>`;
+}
+
 function renderReport() {
   const T = t(), r = report!;
   const lang = getLang() as Lang;
-  const hero = r.hero ? r.drills[r.hero.drillId] : null;
   const delta = prevBlunder !== null ? Math.round((r.blunder.pctGames - prevBlunder) * 10) / 10 : null;
   // a day with nothing left to do still counts for the streak
   const credited = creditDay(queue, r);
-  if (credited !== queue) { queue = credited; void save(KEYS.queue, queue); }
+  const planned = ensurePlan(r, credited);
+  if (planned !== queue) { queue = planned; void save(queueKey(), queue); }
   const todays = todaysDrills(r, queue);
   const leak = r.openingLeaks[0];
+  // each mistake once on the report: the first section that shows it keeps it (same drill, or same move in the same opening)
+  const seen = new Set<string>();
+  const mark = (id?: string) => {
+    const d = id ? r.drills[id] : undefined;
+    if (!d) return true;
+    const keys = [id!, `${d.opening}|${d.moveNumber}|${d.played}|${d.color}`];
+    if (keys.some(k => seen.has(k))) return false;
+    keys.forEach(k => seen.add(k));
+    return true;
+  };
+  if (leak) mark(leak.drillId);
+  const leaks = r.openingLeaks.filter((l, i) => i === 0 || (i < 4 && mark(l.drillId)));
+  const showHero = !!r.hero && mark(r.hero.drillId);
+  const hero = showHero && r.hero ? r.drills[r.hero.drillId] : null;
+  const top3 = r.top3.filter(it => !it.drillId || mark(it.drillId));
+  const weakLines = r.weakLines.map(w => (w.deviation && !mark(w.deviation.drillId) ? { ...w, deviation: undefined } : w));
+  const later = r.later.filter(l => mark(l.drillId));
   const tactics = `
     ${hero && r.hero ? `
     <section class="hero ${leak ? 'secondary' : ''}">
@@ -528,11 +813,11 @@ function renderReport() {
       <ul class="why">${[...hero.facts.map(f => factText(lang, f)), lineText(lang, hero.lineSan.slice(0, 6))].map(x => `<li>${esc(x)}</li>`).join('')}</ul>
       <button class="primary" data-drill="${esc(hero.id)}">${esc(T.trainIt)}</button>
       <div class="chips">${chip(T.whyNotMine(hero.played), 'why', `data-why="${esc(hero.id)}"`, 'warn')}${chip(T.tryMove, 'try', `data-try="${esc(hero.id)}"`)}</div>
-    </section>` : `<p class="notice">${esc(T.noLeaks)}</p>`}
-    ${r.top3.length ? `
+    </section>` : leak ? '' : `<p class="notice">${esc(T.noLeaks)}</p>`}
+    ${top3.length ? `
     <section class="block top3">
       <h3>${esc(leak ? T.otherMistakes : T.top3)}</h3>
-      <ol>${r.top3.map(it => `<li><p>${esc(topItemText(it))}</p>${it.drillId ? `<div class="chips">${chip(T.trainIt, 'train', `data-drill="${esc(it.drillId)}"`)}</div>` : ''}</li>`).join('')}</ol>
+      <ol>${top3.map(it => `<li><p>${esc(topItemText(it))}</p>${it.drillId ? `<div class="chips">${chip(T.trainIt, 'train', `data-drill="${esc(it.drillId)}"`)}</div>` : ''}</li>`).join('')}</ol>
     </section>` : ''}`;
   root.innerHTML = `
   ${topbar(esc(T.appName), false, gear())}
@@ -543,36 +828,39 @@ function renderReport() {
       <div class="row-btns"><button class="ghost-btn" data-act="rerun">${esc(T.reanalyze)}</button><button class="ghost-btn" data-act="change">${esc(T.changeUser)}</button></div>
     </section>
     ${r.gameCount < 5 ? `<p class="notice">${esc(T.smallReport)}</p>` : ''}
+    ${summaryHtml(r, leaks)}
     ${leak ? `
-    <section class="hero">
+    <section class="hero" id="s-leak">
       <h2>${esc(T.leakTitle(leak.count))}</h2>
-      <p class="hero-line">${esc(T.leakIntro(openingName(leak.family), leak.color === 'white', leak.familyGames, leak.familyScore, leak.count))}</p>
+      <p class="hero-line">${esc(T.leakIntro(openingName(leak.family), leak.color === 'white', leak.familyGames, leak.avgLoss, leak.count))}</p>
       <div class="hero-board" id="leak-board"></div>
       <p class="arrow-key small"><span class="k-played"></span>${esc(T.keyPlayed)}<span class="k-best"></span>${esc(T.keyBest)}</p>
       <p class="hero-line">${rich(T.leakBody(leak.moveNumber, leak.played, leak.count, leak.lost, leak.inBook))}</p>
       <p class="better">${esc(T.leakBook(leak.bookMove, leak.inBook))}</p>
       ${leak.slip ? `<p class="sub">${esc(T.leakSlip(leak.slip.moveNumber, leak.slip.played, leak.slip.best))}</p>` : ''}
-      <p class="sub">${esc(T.leakLine)} ${ltr(formatLine(leak.practice))}</p>
       <button class="primary" data-leak="0">${esc(T.practiseOpening)}</button>
       <div class="chips">${chip(T.whyNotMine(leak.played), 'why', `data-why="${esc(leak.drillId)}"`, 'warn')}${chip(T.trainPosition, 'train', `data-drill="${esc(leak.drillId)}"`)}</div>
     </section>
-    ${r.openingLeaks.length > 1 ? `<section class="block weak">
-      <h3>${esc(T.moreLeaks)}</h3>
-      <ul>${r.openingLeaks.slice(1, 4).map((l, i) => `<li><p class="wl">${esc(T.leakShort(openingName(l.family), l.moveNumber, l.played, l.bookMove, l.count, l.inBook))}</p>
-        <div class="chips">${chip(T.practiseOpening, 'train', `data-leak="${i + 1}"`)}${chip(T.whyNotMine(l.played), 'why', `data-why="${esc(l.drillId)}"`, 'warn')}</div></li>`).join('')}</ul>
-    </section>` : ''}` : ''}
+` : ''}
     ${leak ? '' : tactics}
+    ${drillsTodayHtml(todays)}
     ${openingTable('white')}
     ${openingTable('black')}
+    ${leak ? `
+${leaks.length > 1 ? `<section class="block weak" id="s-more">
+      <h3>${esc(T.moreLeaks)}</h3>
+      <ul>${leaks.slice(1).map(l => [l, r.openingLeaks.indexOf(l)] as const).map(([l, i]) => `<li><p class="wl">${esc(T.leakShort(openingName(l.family), l.moveNumber, l.played, l.bookMove, l.count, l.inBook))}</p>
+        <div class="chips">${chip(T.practiseOpening, 'train', `data-leak="${i}"`)}${chip(T.whyNotMine(l.played), 'why', `data-why="${esc(l.drillId)}"`, 'warn')}</div></li>`).join('')}</ul>
+    </section>` : ''}` : ''}
     <section class="block punish-block" id="punish-mine" hidden></section>
-    ${drillsTodayHtml(todays)}
     ${r.mainOpenings.length ? `
     <section class="block lines-block">
       <h3>${esc(T.linesTitle)}</h3>
       <p class="sub">${esc(T.linesSub)}</p>
+      <details class="tbl"><summary>${esc(T.showLines(r.mainOpenings.length))}</summary>
       <ul class="cards">${r.mainOpenings.map((o, i) => `<li class="card">
-        <div><b>${nm(o.family, o.theirs)}</b><small>${esc(o.color === 'white' ? T.asWhite : T.asBlack)} · ${esc(T.openingCard(o.games, o.scorePct))}</small></div>
-        ${chip(T.topLinesBtn, 'lines', `data-lines="${i}"`)}</li>`).join('')}</ul>
+        <div><b>${nm(o.family, o.theirs)}</b><small>${esc(o.color === 'white' ? T.asWhite : T.asBlack)} · ${esc(T.openingCard(o.games, openingWin(o.color, o.family, o.scorePct)))}</small></div>
+        ${chip(T.topLinesBtn, 'lines', `data-lines="${i}"`)}</li>`).join('')}</ul></details>
     </section>` : ''}
     <details class="more-details" ${leak || hero ? "" : "open"}>
     <summary><span class="md-text">${esc(T.moreDetails)}<small>${esc(T.moreDetailsSub)}</small></span></summary>
@@ -583,16 +871,16 @@ function renderReport() {
       <p>${esc(T.blunderGames(r.blunder.pctGames))}. ${esc(T.blunderPer100(r.blunder.per100))}.</p>
       ${delta !== null ? `<p class="delta ${delta <= 0 ? 'good' : 'bad'}">${esc(T.vsLast(delta))}</p>` : ''}
     </section>
-    ${r.weakLines.length ? `
+    ${weakLines.length ? `
     <section class="block weak">
       <h3>${esc(T.weakLines)}</h3>
-      <ul>${r.weakLines.map(w => `<li><p class="wl">${esc(T.weakLine({ ...w, name: openingName(w.name) }))}</p>${w.deviation ? `<p class="dev">${rich(T.deviation(w.deviation.moveNumber, w.deviation.san, w.deviation.bestSan, w.deviation.count))}</p><div class="chips">${chip(T.trainIt, 'train', `data-drill="${esc(w.deviation.drillId)}"`)}</div>` : ''}</li>`).join('')}</ul>
+      <ul>${weakLines.map(w => `<li><p class="wl">${esc(T.weakLine({ ...w, scorePct: openingWin(w.color, w.name, w.scorePct), name: openingName(w.name) }))}</p>${w.deviation ? `<p class="dev">${rich(T.deviation(w.deviation.moveNumber, w.deviation.san, w.deviation.bestSan, w.deviation.count))}</p><div class="chips">${chip(T.trainIt, 'train', `data-drill="${esc(w.deviation.drillId)}"`)}</div>` : ''}</li>`).join('')}</ul>
     </section>` : ''}
-    ${r.later.length ? `
+    ${later.length ? `
     <section class="block later">
       <h3>${esc(T.laterTitle)}</h3>
       <p class="sub">${esc(T.laterSub)}</p>
-      <ul>${r.later.map(l => `<li><p><b>${nm(l.opening)}</b><br>${rich(T.laterItem(l.moveNumber, l.san, l.bestSan))}</p><div class="chips">${chip(T.trainIt, 'train', `data-drill="${esc(l.drillId)}"`)}${chip(T.whyNotMine(l.san), 'why', `data-why="${esc(l.drillId)}"`, 'warn')}</div></li>`).join('')}</ul>
+      <ul>${later.map(l => `<li><p><b>${nm(l.opening)}</b><br>${rich(T.laterItem(l.moveNumber, l.san, l.bestSan))}</p><div class="chips">${chip(T.trainIt, 'train', `data-drill="${esc(l.drillId)}"`)}${chip(T.whyNotMine(l.san), 'why', `data-why="${esc(l.drillId)}"`, 'warn')}</div></li>`).join('')}</ul>
     </section>` : ''}
     </details>
     <p class="fine">${esc(T.notAffiliated)}</p>
@@ -608,10 +896,18 @@ function renderReport() {
     b.setArrows(arrows);
     boards.push(b);
   }
-  root.querySelectorAll<HTMLElement>('[data-leak]').forEach(b => (b.onclick = () => {
+  root.querySelectorAll<HTMLElement>('[data-leak]').forEach(b => (b.onclick = async () => {
+    if (b.dataset.busy) return;
     const l = r.openingLeaks[Number(b.dataset.leak)];
+    // the line is checked once by the deep engine and ends before the first move that is not excellent
+    b.dataset.busy = '1';
+    const label = b.innerHTML, my = epoch;
+    const { line, notes } = await verifiedLine(l, (done, total) => { if (my === epoch) b.innerHTML = `<span>${esc(T.lineChecking(done, total))}</span>`; });
+    delete b.dataset.busy;
+    if (my !== epoch) return;
+    b.innerHTML = label;
     // watch the clean line first (with what you played in your game), then play it all from move 1
-    lineSel = { lines: [l.practice], tasks: [{ line: 0, mode: 'watch', start: 0, kind: 'watch' }, { line: 0, mode: 'practice', start: 0, kind: 'full' }], idx: 0, name: l.family, color: l.color, notes: l.yours };
+    lineSel = { lines: [line], tasks: [{ line: 0, mode: 'watch', start: 0, kind: 'watch' }, { line: 0, mode: 'practice', start: 0, kind: 'full' }], idx: 0, name: l.family, color: l.color, notes, game: leakGame(l, notes) };
     go('line');
   }));
   if (hero) {
@@ -623,12 +919,19 @@ function renderReport() {
     boards.push(b);
   }
   fillPunishMine($('#punish-mine')!);
+  if (storyPending) { storyPending = false; showStory(r); }
+  $('.sum-toggle')?.addEventListener('click', e => {
+    const b = e.currentTarget as HTMLElement, list = $('.sum-rest')!, open = list.hidden;
+    list.hidden = !open; b.setAttribute('aria-expanded', String(open));
+    b.firstChild!.textContent = open ? b.dataset.less! : b.dataset.more!;
+  });
+  root.querySelectorAll<HTMLElement>('.summary [data-open]').forEach(b => (b.onclick = () => { libOpening = LIBRARY.find(o => o.id === b.dataset.open)!; go('opening'); }));
   root.querySelectorAll<HTMLElement>('[data-drill]').forEach(b => (b.onclick = () => openDrills([b.dataset.drill!])));
   root.querySelectorAll<HTMLElement>('[data-why]').forEach(b => (b.onclick = () => { const d = r.drills[b.dataset.why!]; openExplore(d.fen, d.color, d.playedUci); }));
   root.querySelectorAll<HTMLElement>('[data-try]').forEach(b => (b.onclick = () => { const d = r.drills[b.dataset.try!]; openExplore(d.fen, d.color); }));
   root.querySelectorAll<HTMLElement>('[data-lines]').forEach(b => (b.onclick = () => openLines(r.mainOpenings[Number(b.dataset.lines)])));
-  root.querySelectorAll<HTMLElement>('[data-game]').forEach(b => (b.onclick = () => void openReview(b.dataset.game!)));
-  $('[data-act="drills"]')?.addEventListener('click', () => openDrills(todays));
+  root.querySelectorAll<HTMLElement>('[data-game]').forEach(b => (b.onclick = () => void openReview(b.dataset.game!, Number(b.dataset.ply ?? 0))));
+  $('[data-act="drills"]')?.addEventListener('click', () => openDrills(todays, true));
   on('[data-act="mistakes"]', () => go('mistakes'));
   on('[data-act="games"]', () => go('games'));
   on('[data-act="rerun"]', () => gatedRun());
@@ -647,11 +950,20 @@ function streakHtml() {
 }
 
 function drillsTodayHtml(todays: string[]) {
-  const T = t(), p = progressOf(report, queue);
+  const T = t(), p = progressOf(report, queue), dp = dayProgress(report, queue);
+  if (!todays.length) {
+    // nothing left today: one line, not the whole card (the streak and the list stay one tap away)
+    const n = currentStreak(queue);
+    const line = dp.played || n ? T.doneTodayLine(Math.max(1, n)) : p.items.length ? T.noDrills : T.noDrillsYet;
+    return `<section class="block drills-today compact"><h3>${esc(T.drillsToday)}</h3>
+      <p class="done-line">${dp.played || n ? FLAME : ''}<span>${esc(line)}</span></p>
+      <div class="chips">${chip(T.myMistakes, 'list', 'data-act="mistakes"')}</div></section>`;
+  }
   return `<section class="block drills-today">
-      <h3>${esc(T.drillsToday)} <span class="count">${ltr(todays.length)}</span></h3>
+      <h3>${esc(T.drillsToday)}</h3>
       ${streakHtml()}
-      ${todays.length ? `<button class="primary" data-act="drills">${esc(T.startDrills)}</button>` : `<p class="sub">${esc(T.noDrills)}</p>`}
+      ${todays.length && dp.played ? `<p class="sub drills-part">${esc(T.dayPartial(dp.played, dp.total))}</p>` : ''}
+      ${todays.length ? `<p class="sub drills-left">${esc(T.drillsLeft(todays.length))}</p><button class="primary" data-act="drills">${esc(T.startDrills)}</button>` : `<p class="sub">${esc(T.noDrills)}</p>`}
       ${p.items.length ? `<p class="sub progress-line">${esc(T.progressLine(p.learned, p.learning + p.due, p.fresh))}</p>` : ''}
       <div class="chips">${chip(T.myMistakes, 'list', 'data-act="mistakes"')}</div>
     </section>`;
@@ -661,14 +973,15 @@ function renderMistakes() {
   const T = t(), p = progressOf(report, queue);
   const todays = todaysDrills(report, queue);
   const groups: [string, typeof p.items][] = [
-    [T.stageDue, p.items.filter(i => i.stage === 'due')],
+    // what is left of today's set, new ones included, so the heading's count is the "left today" box's
+    [T.stageToday, todays.map(id => p.items.find(i => i.id === id) ?? { id, drill: drillById(report, queue, id)!, stage: 'due' as const, box: 0, due: 0, last: 'new' as never })],
     [T.stageLearning, p.items.filter(i => i.stage === 'learning')],
     [T.stageLearned, p.items.filter(i => i.stage === 'learned')],
   ];
   const item = (i: typeof p.items[number]) => `<li class="mistake">
       <p><b>${nm(i.drill.opening)}</b></p>
       <p>${rich(T.mistakeItem(i.drill.moveNumber, i.drill.played, i.drill.bestSan))}</p>
-      <p class="sub">${esc(i.stage === 'due' ? (i.last === 'miss' ? T.lastMissed : T.dueNow) : T.comesBack(daysUntil(i.due)))} ${boxDots(i.box)}</p>
+      <p class="sub">${esc(i.stage === 'due' ? (i.last === ('new' as never) ? T.newToday : i.last === 'miss' ? T.lastMissed : T.dueNow) : T.comesBack(daysUntil(i.due)))} ${boxDots(i.box)}</p>
       <div class="chips">${chip(T.trainIt, 'train', `data-drill="${esc(i.id)}"`)}</div>
     </li>`;
   root.innerHTML = `
@@ -676,8 +989,9 @@ function renderMistakes() {
   <main class="mistakes">
     ${streakHtml()}
     <div class="stats">
+      <div><b>${ltr(todays.length)}</b><span>${esc(T.stageToday)}</span></div>
+      <div><b>${ltr(p.learning)}</b><span>${esc(T.stageLearning)}</span></div>
       <div><b>${ltr(p.learned)}</b><span>${esc(T.stageLearned)}</span></div>
-      <div><b>${ltr(p.learning + p.due)}</b><span>${esc(T.stageLearning)}</span></div>
       <div><b>${ltr(p.fresh)}</b><span>${esc(T.stageNew)}</span></div>
     </div>
     <p class="sub">${esc(T.howItWorks)}</p>
@@ -686,7 +1000,7 @@ function renderMistakes() {
       : `<p class="notice">${esc(T.noMistakesYet)}</p>`}
   </main>`;
   bindCommon();
-  on('[data-act="drills"]', () => openDrills(todays));
+  on('[data-act="drills"]', () => openDrills(todays, true));
   root.querySelectorAll<HTMLElement>('[data-drill]').forEach(b => (b.onclick = () => openDrills([b.dataset.drill!])));
 }
 
@@ -697,26 +1011,52 @@ const boxDots = (box: number) => `<span class="dots" aria-label="${esc(t().boxLa
 let drillList: string[] = [];
 let drillIdx = 0;
 let drillState: DrillState | null = null;
+/** the session is today's set (counts for the day, ends with the day's screen) rather than one drill from a chip */
+let drillToday = false;
+/** Set when the last drill of the day's set was just finished: the back arrow shows the day's screen first. */
+let celebrate: (() => void) | null = null;
+/** The day's set is all played (from its button or from a chip) and its screen was not shown yet. */
+const dayDoneDue = () => !!queue.plan?.played.length && !queue.plan.celebrated && !todaysDrills(report, queue).length;
+/** today's set: how many were already played when this session started (for the "3 / 5" counter) */
+let drillOffset = 0;
+/**
+ * Help and wrong tries on a drill left halfway (back arrow, another tab), kept for the day so that starting it again
+ * does not wipe them: an answer seen once is not solved "without help".
+ */
+const drillTaint = new Map<string, { day: string; misses: number; helped: boolean }>();
 
-function openDrills(ids: string[]) {
+/** `today`: the day's set (from its start button), not a single drill picked from a list. */
+function openDrills(ids: string[], today = false) {
   drillList = ids.filter(id => drillById(report, queue, id)); drillIdx = 0;
   if (!drillList.length) return;
+  drillToday = today; celebrate = null;
+  drillOffset = today ? dayProgress(report, queue).played : 0;
   drillState = startDrill(drillById(report, queue, drillList[0])!);
   go('drill');
 }
 
 function renderDrill() {
   const T = t(), lang = getLang() as Lang;
-  if (drillState!.status !== 'playing') drillState = startDrill(drillState!.drill); // coming back: start fresh
-  const s = drillState!, d: Drill = s.drill;
+  const today = dayOf(Date.now());
+  // coming back to a drill already finished (from "why not my move?"): its result is shown again, it is not restarted
+  const wasDone = drillState!.status === 'solved';
+  if (drillState!.status === 'failed') drillState = startDrill(drillState!.drill);
+  const s = drillState!;
+  let d: Drill = s.drill;
+  const taint = drillTaint.get(d.id);
+  if (!wasDone && taint?.day === today) s.misses = Math.max(s.misses, taint.misses);
   let hintLevel = 0;
-  /** the full hint (the move's arrow) was shown at some step */
-  let helped = false;
-  let recorded = false;
-  let checking = false;
+  /** a hint was used at some step (or before, in a try left halfway) */
+  let helped = wasDone ? !!s.helped : taint?.day === today && taint.helped;
+  let recorded = wasDone;
+  let checking = false, swapped = false;
   let lastVerdict = '';
+  /** the verdict on the drill's key move (the first one), shown on the result rather than the line's last move */
+  let keyVerdict = '';
+  const total = drillToday ? dayProgress(report, queue).total : drillList.length;
+  const pos = Math.min(total, (drillToday ? drillOffset : 0) + drillIdx + 1);
   root.innerHTML = `
-  ${topbar(ltr(`${drillIdx + 1} / ${drillList.length}`), true)}
+  ${topbar(ltr(`${pos} / ${total}`), true)}
   <main class="drill">
     <p class="opening-name">${nm(d.opening)}</p>
     <div id="drill-board" class="drill-board"></div>
@@ -725,14 +1065,15 @@ function renderDrill() {
   <nav class="thumbbar"></nav>`;
   bindCommon();
   const my = epoch;
-  const board = new Board($('#drill-board')!, { orientation: d.color, interactive: true, label: T.drillFind, onMove: uci => void onMove(uci) });
+  const board = new Board($('#drill-board')!, { orientation: d.color, interactive: !wasDone, label: T.drillFind, onMove: uci => void onMove(uci) });
   boards.push(board);
   board.setFen(d.fen);
-  for (let i = 0; i < s.step * 2; i++) board.play(d.line[i]);
+  for (let i = 0; i < s.step * 2 && d.line[i]; i++) board.play(d.line[i]);
   if (s.step === 0) board.setArrows([{ from: d.playedUci.slice(0, 2), to: d.playedUci.slice(2, 4), color: 'played' }]);
   const msg = $('.drill-msg')!, bar = $('.thumbbar')!;
   const nextLabel = drillIdx + 1 < drillList.length ? T.next : T.done;
   const expected = () => d.line[s.step * 2];
+  const remember = () => drillTaint.set(d.id, { day: today, misses: s.misses, helped });
 
   function showPlaying(extra = '') {
     msg.innerHTML = `
@@ -742,15 +1083,15 @@ function renderDrill() {
     bar.innerHTML = `
       <button class="ghost-btn" data-act="hint" ${hintLevel >= 2 ? 'disabled' : ''}>${esc(hintLevel === 0 ? T.hint1 : T.hint2)}</button>
       <button class="ghost-btn" data-act="skip">${esc(T.skip)}</button>`;
-    on('[data-act="hint"]', () => { hint(hintLevel + 1); showPlaying(`<p class="hint-msg">${esc(hintLevel >= 2 ? T.hint2Done : T.hint1Done)}</p>`); });
-    on('[data-act="skip"]', () => { finish(false); next(); });
+    on('[data-act="hint"]', () => { hint(hintLevel + 1); helped = true; remember(); showPlaying(`<p class="hint-msg">${esc(hintLevel >= 2 ? T.hint2Done : T.hint1Done)}</p>`); });
+    // a skip is not a try: nothing is recorded, the drill stays in today's set for later
+    on('[data-act="skip"]', () => { if (s.misses || helped) remember(); next(); });
   }
 
   function hint(level: number) {
     const exp = expected();
     if (!exp) return;
     hintLevel = Math.max(hintLevel, Math.min(2, level));
-    if (hintLevel >= 2) helped = true;
     board.setMarks([[exp.slice(0, 2), 'hint']]);
     board.setArrows(hintLevel >= 2 ? [{ from: exp.slice(0, 2), to: exp.slice(2, 4), color: 'best' }] : []);
   }
@@ -760,10 +1101,12 @@ function renderDrill() {
     const clean = s.misses === 0 && !helped;
     const res = queue.results[d.id];
     const back = res ? daysUntil(res.due) : 1;
+    // a retry the same day is practice: the result of the first try stands
+    const practice = !!res && res.firstToday === today && res.at !== s.doneAt;
     msg.innerHTML = `${verdict}<div class="result ${clean ? 'ok' : 'soso'}"><p class="prompt">${esc(clean ? T.drillSolved : T.drillSolvedHelp(s.misses))}</p>
       ${extraLine ? `<p>${esc(extraLine)}</p>` : ''}
       ${facts ? `<ul class="why">${facts}</ul>` : ''}
-      <p class="sub">${esc(clean ? (res && res.box >= LEARNED_BOX ? T.drillLearned(back) : T.drillBack(back)) : T.drillFailed)}</p></div>
+      <p class="sub">${esc(practice ? T.drillPractice : res?.last === 'ok' ? (res.box >= LEARNED_BOX ? T.drillLearned(back) : T.drillBack(back)) : T.drillFailed)}</p></div>
       <div class="chips">${chip(T.retry, 'retry', 'data-act="retry"')}${chip(T.whyNotMine(d.played), 'why', 'data-act="why"', 'warn')}${chip(T.tryMove, 'try', 'data-act="try"')}</div>`;
     bar.innerHTML = `<button class="primary" data-act="next">${esc(nextLabel)}</button>`;
     on('[data-act="next"]', next);
@@ -772,18 +1115,50 @@ function renderDrill() {
     on('[data-act="try"]', () => openExplore(d.fen, d.color));
   }
 
-  function finish(ok: boolean) {
+  function finish() {
     if (recorded) return;
     recorded = true;
-    queue = recordResult(queue, d.id, ok && s.misses === 0 && !helped, Date.now(), d, report);
-    void save(KEYS.queue, queue);
+    const before = queue.results[d.id];
+    queue = recordResult(queue, d.id, s.misses === 0 && !helped, Date.now(), d, report);
+    void save(queueKey(), queue);
+    s.helped = helped;
+    // the result that counted is this try's only when it was the first of the day
+    s.doneAt = queue.results[d.id] !== before ? queue.results[d.id].at : -1;
+    drillTaint.delete(d.id);
+    // the back arrow on this result also shows the day's screen when this drill finished the set
+    celebrate = dayDoneDue() ? dayDone : null;
   }
 
   function next() {
-    if (drillIdx + 1 >= drillList.length) { uiBack(); return; }
-    drillIdx++;
+    // a drill that is gone (the report changed meanwhile) is skipped, never a reason to leave the set
+    while (drillIdx + 1 < drillList.length && !drillById(report, queue, drillList[drillIdx + 1])) drillIdx++;
+    if (drillIdx + 1 >= drillList.length) {
+      // the day's screen once, when the day's own set (started from its button) is all played
+      if (dayDoneDue()) dayDone(); else uiBack();
+      return;
+    }
+    drillIdx++; celebrate = null; // the next drill's end shows it (dayDoneDue still holds)
     drillState = startDrill(drillById(report, queue, drillList[drillIdx])!);
     render();
+  }
+
+  /** The day's set is finished: say so, with the streak, before going back. */
+  function dayDone() {
+    celebrate = null;
+    queue = { ...queue, plan: { ...queue.plan!, celebrated: true } };
+    void save(queueKey(), queue);
+    const n = currentStreak(queue), p = dayProgress(report, queue);
+    $('.topbar h1') && ($('.topbar h1')!.textContent = '');
+    $('main.drill')!.innerHTML = `<section class="day-done">
+      <div class="streak on big">${FLAME}</div>
+      <h2>${esc(T.dayDoneTitle)}</h2>
+      <p class="dd-score">${esc(T.dayDoneScore(p.clean, p.total))}</p>
+      <p class="sub">${esc(T.dayDoneStreak(Math.max(1, n)))}</p>
+    </section>`;
+    bar.innerHTML = `<button class="primary" data-act="dd-back">${esc(T.dayDoneBack)}</button>`;
+    on('[data-act="dd-back"]', () => uiBack());
+    sound('brilliant');
+    navigator.vibrate?.([40, 60, 40]);
   }
 
   /** Puts the position back after a wrong try, with the arrow and hint it had before. */
@@ -794,13 +1169,27 @@ function renderDrill() {
     if (hintLevel) hint(hintLevel);
   }
 
+  /** A good move that is not the drill's: praised, taken back, no miss; the drill goes on along its own line. */
+  function alsoGood(uci: string, fenBefore: string, san: string, judged: ReviewedMove | null) {
+    if (!(board.fen !== fenBefore)) board.play(uci);
+    board.locked = true;
+    board.setMarks([[uci.slice(2, 4), 'good']]);
+    if (judged) board.setBadge({ sq: uci.slice(2, 4), cls: judged.cls, label: CLASS_SYMBOL[judged.cls] });
+    showPlaying(`${judged ? verdictHtml(judged.cls, san, judged) : ''}<p class="hint-msg">${rich(T.alsoGoodGoOn(san))}</p>`);
+    setTimeout(() => {
+      if (my !== epoch || s.status !== 'playing') return;
+      restore(fenBefore);
+      board.locked = false;
+    }, 1400);
+  }
+
   async function onMove(uci: string) {
     if (checking || s.status !== 'playing') return;
     let judged: ReviewedMove | null = null;
     const fenBefore = board.fen;
     const san = uciToSan(fenBefore, uci) ?? uci;
     const exp = expected();
-    const offLine = !!exp && uci !== exp && !(s.step === 0 && d.accepted.includes(uci));
+    const offLine = !!exp && uci !== exp;
     if (offLine) {
       // not the engine's line: show the move at once, then ask the engine whether it is just as good
       checking = true;
@@ -812,33 +1201,39 @@ function renderDrill() {
       if (my !== epoch) return;
       checking = false;
       msg.querySelector('.thinking')?.remove();
-      if (judged && GOODISH.includes(judged.cls)) {
-        board.locked = false;
-        board.setMarks([[uci.slice(2, 4), 'good']]);
-        board.setBadge({ sq: uci.slice(2, 4), cls: judged.cls, label: CLASS_SYMBOL[judged.cls] });
-        board.setInteractive(false);
-        s.status = 'solved';
-        finish(true);
-        showDone(T.alsoGood(san, uciToSan(fenBefore, exp) ?? ''), verdictHtml(judged.cls, san, judged));
-        return;
+      // the player's own mistake from the game is never "just as good", whatever a quick look says
+      // a move the engine calls best or excellent is right: the drill goes on along the engine's line after it
+      // (the line keeps its length, so the drill is still several moves)
+      if (judged && GOODISH.includes(judged.cls) && !(s.step === 0 && uci === d.playedUci)) {
+        const at = s.step * 2;
+        const line = [...d.line.slice(0, at), uci, ...judged.punishLine].slice(0, Math.max(d.line.length, at + 1));
+        d = { ...d, line };
+        s.drill = d;
+        if (s.step === 0) swapped = true;
       }
     }
     const res = checkMove(s, uci);
+    if (res.alt) { board.clearDecor(); alsoGood(uci, fenBefore, san, null); return; }
     if (res.ok) {
-      const cls = lineCls(fenBefore, san);
+      const cls = judged && judged.cls !== 'book' && !isBookMove(positionKey(fenBefore), san) ? judged.cls : lineCls(fenBefore, san);
       board.play(uci);
       board.clearDecor();
       board.setMarks([[uci.slice(2, 4), 'good']]);
       board.setBadge({ sq: uci.slice(2, 4), cls, label: CLASS_SYMBOL[cls] });
       hintLevel = 0;
+      // a real reason for each move (what it does), never a bare "the engine's first choice"
+      const key = s.step === 1;
+      const why = (key && !swapped ? d.facts.filter(f => f.id !== 'F9').map(f => factText(lang, f))[0] : undefined) ?? ideaText(cls, fenBefore, san) ?? T.drillRightMove;
+      const v = verdictHtml(cls, san, undefined, why);
+      if (key) keyVerdict = `<p class="sub key-label">${esc(T.drillKeyMove)}</p>${v}`;
       if (res.finished) {
         if (res.reply) board.play(res.reply);
         board.setInteractive(false);
-        finish(true);
-        showDone('', verdictHtml(cls, san));
+        finish();
+        showDone('', keyVerdict || v);
         return;
       }
-      lastVerdict = verdictHtml(cls, san);
+      lastVerdict = v;
       if (res.reply) {
         board.locked = true;
         setTimeout(() => { if (my !== epoch) return; board.play(res.reply!); board.locked = false; }, 420);
@@ -847,15 +1242,18 @@ function renderDrill() {
       return;
     }
     lastVerdict = '';
+    remember();
     navigator.vibrate?.(30);
     // wrong: never a dead end. The move stays on the board for a moment with its mark, then it is taken back.
-    // 2nd miss shows the piece, 3rd shows the move (it still has to be played).
+    // 2nd miss at this move shows the piece, 3rd shows the move (it still has to be played).
     if (!offLine) { board.clearDecor(); board.play(uci); }
     board.locked = true;
     board.setMarks([[uci.slice(2, 4), 'bad']]);
     if (judged) board.setBadge({ sq: uci.slice(2, 4), cls: judged.cls, label: CLASS_SYMBOL[judged.cls] });
-    if (s.misses >= 2) hintLevel = Math.max(hintLevel, s.misses >= 3 ? 2 : 1);
-    const answer = res.answer ? `<p class="hint-msg">${rich(T.playTheAnswer(uciToSan(fenBefore, res.answer) ?? res.answer))}</p>` : '';
+    const auto = s.stepMisses >= 2 && hintLevel < (s.stepMisses >= 3 ? 2 : 1);
+    if (s.stepMisses >= 2) hintLevel = Math.max(hintLevel, s.stepMisses >= 3 ? 2 : 1);
+    const answer = res.answer ? `<p class="hint-msg">${rich(T.playTheAnswer(uciToSan(fenBefore, res.answer) ?? res.answer))}</p>`
+      : auto ? `<p class="hint-msg">${esc(T.hint1Done)}</p>` : '';
     showPlaying(`${judged ? verdictHtml(judged.cls, san, judged) : ''}<p class="wrong">${rich(T.wrongTry(san))} ${esc(T.tryAgain)}</p>${answer}`);
     setTimeout(() => {
       if (my !== epoch || s.status !== 'playing') return;
@@ -864,7 +1262,8 @@ function renderDrill() {
     }, 1100);
   }
 
-  showPlaying();
+  if (wasDone) showDone('', '');
+  else showPlaying();
 }
 
 // ---------- analyse a game (its own tab: anyone can open a game, with or without the openings report) ----------
@@ -935,8 +1334,9 @@ function renderGames() {
 const load_token = () => load<string | null>(KEYS.lichessToken, null);
 
 /** A game analysis: a game already analysed opens at once; a new one goes through the ad gate. */
-async function openReview(id: string) {
-  const start = () => { reviewId = id; reviewPly = 0; go('review'); };
+async function openReview(id: string, ply = 0) {
+  // from the summary: opens on the move where it went wrong, not at move 1
+  const start = () => { reviewId = id; reviewPly = ply; go('review'); };
   if (reviews.has(id) || jobs.has(id)) { start(); return; }
   await adGate('game', start);
 }
@@ -1340,7 +1740,7 @@ let linesFor: MainOpening | null = null;
 const linesMemo = new Map<string, LinesResult>();
 type LineTrap = { blunder: number; idea: string; cls?: ReviewClass; note?: string };
 interface LineTask { line: number; mode: 'watch' | 'practice'; start: number; kind: 'watch' | 'full' | 'middle' | 'quiz' | 'punish'; trap?: LineTrap }
-type LineSel = { lines: string[][]; tasks: LineTask[]; idx: number; name: string; color: Color; focusPly?: number; played?: string; notes?: Record<number, { san: string; cls: string }>; trap?: LineTrap };
+type LineSel = { lines: string[][]; tasks: LineTask[]; idx: number; name: string; color: Color; focusPly?: number; played?: string; notes?: Record<number, { san: string; cls: string }>; trap?: LineTrap; game?: { id: string; ply: number } };
 let lineSel: LineSel | null = null;
 /** line screens under the current one (a punishment opened from a main line) */
 const lineReturn: LineSel[] = [];
@@ -1498,13 +1898,34 @@ function renderLine() {
   const userTurn = (i: number) => (i % 2 === 0) === (color === 'white');
   // class of move i of the line: in a trap the victim's move is the blunder, and the moves before it that the book
   // does not know are only tricks (no label); everywhere else a line move is a book move or the best move
+  // a line move the book does not know is never called "best" untested: the engine judges it, like the game review
+  // does, so the same move gets the same label in both places (no label until the engine answers)
+  const judged = new Map<number, ReviewedMove>();
   const clsAt = (i: number): ReviewClass | null => {
     if (trap && i === trap.blunder) return trap.cls ?? 'blunder';
     const c = lineCls(fens[i], moves[i]);
-    return trap && c !== 'book' && i < trap.blunder ? null : c;
+    if (trap) return c !== 'book' && i < trap.blunder ? null : c;
+    if (c === 'book') return c;
+    return judged.get(i)?.cls ?? null;
   };
   const sanAt = (i: number) => `${Math.floor(i / 2) + 1}${i % 2 ? '...' : '.'}${moves[i]}`;
-  const verdictAt = (i: number) => { const c = clsAt(i); return c ? verdictHtml(c, sanAt(i), undefined, ideaText(c, fens[i], moves[i], moves[i - 1], fens[i - 1])) : ''; };
+  const verdictAt = (i: number) => {
+    const c = clsAt(i);
+    if (!c) return '';
+    const j = judged.get(i);
+    const why = ideaText(c, fens[i], moves[i], moves[i - 1], fens[i - 1]) ?? (j && j.bestSan && j.bestSan !== moves[i] && !GOODISH.includes(c) ? `${T.clsWhy[c]} ${T.bestWas(j.bestSan)}` : undefined);
+    return verdictHtml(c, sanAt(i), undefined, why);
+  };
+  let onJudged: (i: number) => void = () => {};
+  if (!trap) void (async (ep: number) => {
+    for (let i = 0; i < moves.length; i++) {
+      if (lineCls(fens[i], moves[i]) === 'book') continue;
+      let j: ReviewedMove | null = null;
+      try { j = await judgeAt(fens[i], ucis[i]); } catch { j = null; }
+      if (ep !== epoch) return;
+      if (j) { judged.set(i, j); onJudged(i); }
+    }
+  })(epoch);
   const badgeAt = (i: number) => { const c = clsAt(i); if (c) board.setBadge({ sq: ucis[i].slice(2, 4), cls: c, label: CLASS_SYMBOL[c] }); };
   const course = sel.tasks.length > 1;
   const isLast = sel.idx + 1 >= sel.tasks.length;
@@ -1516,7 +1937,7 @@ function renderLine() {
   root.innerHTML = `
   ${topbar(esc(title), true)}
   <main class="line">
-    <p class="opening-name">${nm(sel.name)}${course && task.kind !== 'quiz' ? ` · ${esc(T[`task_${task.kind}`])}` : ''}</p>
+    <div class="line-head"><p class="opening-name">${nm(sel.name)}${course && task.kind !== 'quiz' ? ` · ${esc(T[`task_${task.kind}`])}` : ''}</p>${sel.game ? `<button class="ghost-btn orig-game" data-act="orig-game"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4z M9 9l6 3-6 3z"/></svg>${esc(T.origGame)}</button>` : ''}</div>
     <div id="ln-board"></div>
     <p class="line-moves chips-moves" dir="ltr">${moves.map((s, i) => `<span data-i="${i + 1}">${i % 2 === 0 ? `${i / 2 + 1}.` : ''}${esc(s)}</span>`).join(' ')}</p>
     <div class="drill-msg" aria-live="polite"></div>
@@ -1527,6 +1948,7 @@ function renderLine() {
   boards.push(board);
   const msg = $('.drill-msg')!, bar = $('.thumbbar')!;
   const my = epoch;
+  on('[data-act="orig-game"]', () => { if (sel.game) void openReview(sel.game.id, sel.game.ply); });
 
   const mark = () => root.querySelectorAll<HTMLElement>('.chips-moves span').forEach(s => {
     const i = Number(s.dataset.i);
@@ -1565,6 +1987,7 @@ function renderLine() {
       mark();
     };
     root.querySelectorAll<HTMLElement>('.chips-moves span').forEach(s => (s.onclick = () => { idx = Number(s.dataset.i); show(); }));
+    onJudged = i => { if (i === idx - 1) show(); };
     show();
     return;
   }
@@ -1778,11 +2201,13 @@ function fillPunishMine(el: HTMLElement) {
       }).join('')}</ul>` : '';
     const html = group('white', res.white) + group('black', res.black);
     if (!html) return;
-    el.innerHTML = `<h3>${esc(T.punishMineTitle)}</h3><p class="sub">${esc(T.punishMineSub(tb.band))}</p>${html}`;
-    // three cards first; the rest one tap away
+    el.innerHTML = `<h3>${esc(T.punishMineTitle)}</h3><p class="sub">${esc(T.punishShort)}</p>
+      <details class="once"><summary>${esc(T.punishWhere)}</summary><p class="small">${esc(T.punishMineSub(tb.band))}</p></details>${html}`;
+    // the first card of each colour; the rest one tap away
     const cards = [...el.querySelectorAll<HTMLElement>('.punish-card')];
-    if (cards.length > 3) {
-      cards.slice(3).forEach(c => (c.hidden = true));
+    const extra = cards.filter(c => c.previousElementSibling);
+    if (extra.length) {
+      extra.forEach(c => (c.hidden = true));
       el.querySelectorAll<HTMLElement>('.punish-as').forEach(h => { const ul = h.nextElementSibling as HTMLElement; if (ul && [...ul.children].every(c => (c as HTMLElement).hidden)) { h.hidden = true; ul.hidden = true; } });
       el.insertAdjacentHTML('beforeend', `<button class="ghost-btn wide more-btn" data-act="punish-more">${esc(T.punishMore)}</button>`);
       el.querySelector<HTMLElement>('[data-act="punish-more"]')!.onclick = ev => { el.querySelectorAll<HTMLElement>('[hidden]').forEach(x => (x.hidden = false)); (ev.currentTarget as HTMLElement).remove(); };
@@ -1827,8 +2252,9 @@ function renderOpening() {
     <p class="line-moves" dir="ltr">${esc(formatLine(o.root))}</p>
     <p>${rich(libText(o.idea, lang))}</p>
     <button class="primary" data-act="op-lines">${esc(T.mainLinesBtn(bundledLines(o.root)?.lines.length ?? 5))}</button>
+    <p class="op-summary" hidden></p>
     <section class="block punish-block" id="op-punish"><h3>${esc(T.punishTitle)}</h3><p class="thinking">${esc(T.punishLoading)}</p></section>
-    <section class="block">
+    ${o.traps.length ? `<section class="block" id="op-traps">
       <h3>${esc(T.trapsTitle)} <span class="count">${ltr(o.traps.length)}</span></h3>
       ${o.traps.length ? `<ul class="cards">${o.traps.map((tr, i) => {
         const setterWhite = tr.blunder % 2 === 1;
@@ -1839,7 +2265,7 @@ function renderOpening() {
           <div class="chips">${chip(T.watch, 'play', `data-trap-watch="${i}"`)}${chip(setterWhite ? T.trapPlayWhite : T.trapPlayBlack, 'train', `data-trap-practice="${i}"`)}</div>
         </li>`;
       }).join('')}</ul>` : `<p class="sub">${esc(T.noTraps)}</p>`}
-    </section>
+    </section>` : ''}
   </main>`;
   bindCommon();
   const b = new Board($('#op-board')!, { orientation: o.color, label: libName(o) });
@@ -1862,7 +2288,23 @@ function renderOpening() {
       const list = punishForOpening(tb, o.root, o.color, 3);
       const byId = new Map(list.map((e, i) => [`o${i}`, e] as [string, PunishEntry]));
       el.innerHTML = `<h3>${esc(T.punishTitle)}</h3>
-        ${list.length ? `<p class="sub">${esc(T.punishSub(tb.games, tb.band))}</p><ul class="cards">${list.map((e, i) => punishCard(e, `o${i}`)).join('')}</ul>` : `<p class="sub">${esc(T.punishNone)}</p>`}`;
+        ${list.length ? `<p class="sub">${esc(T.punishShort)}</p><details class="once"><summary>${esc(T.punishWhere)}</summary><p class="small">${esc(T.punishSub(tb.games, tb.band))}</p></details>
+        <ul class="cards">${list.map((e, i) => punishCard(e, `o${i}`)).join('')}</ul>` : `<p class="sub">${esc(T.punishNone)}</p>`}`;
+      // the first card open; the others one tap away
+      const more = [...el.querySelectorAll<HTMLElement>('.punish-card')].slice(1);
+      if (more.length) {
+        more.forEach(c => (c.hidden = true));
+        el.insertAdjacentHTML('beforeend', `<button class="ghost-btn wide more-btn" data-act="op-punish-more">${esc(T.punishMore)}</button>`);
+        el.querySelector<HTMLElement>('[data-act="op-punish-more"]')!.onclick = ev => { more.forEach(c => (c.hidden = false)); (ev.currentTarget as HTMLElement).remove(); };
+      }
+      // one line under the main button says what the page holds, each part a jump to its section
+      const sum = $('.op-summary');
+      const txt = T.opSummary(list.length, o.traps.length);
+      if (sum && txt) {
+        sum.innerHTML = txt.split(' · ').map((x, i) => `<button class="link-btn" data-jump="${i === 0 && list.length ? 'op-punish' : 'op-traps'}">${esc(x)}</button>`).join('<span aria-hidden="true"> · </span>');
+        sum.hidden = false;
+        sum.querySelectorAll<HTMLElement>('[data-jump]').forEach(b => (b.onclick = () => document.getElementById(b.dataset.jump!)?.scrollIntoView({ behavior: 'smooth', block: 'start' })));
+      }
       bindPunish(el, byId);
     }).catch(() => { if (my === epoch) el.hidden = true; });
   }
@@ -1906,6 +2348,8 @@ async function renderSettings() {
   on('[data-act="about"]', () => go('about'));
   on('[data-act="reset"]', async () => {
     for (const k of Object.values(KEYS)) if (k !== KEYS.ads) await remove(k); // the free analysis is not given again
+    await removePrefix(`${KEYS.queue}:`);
+    await remove(LINE_CHECK_KEY); lineChecks = null;
     try { indexedDB.deleteDatabase('chess-analyzer'); } catch { /* ignore */ }
     report = null; prevBlunder = null; queue = emptyQueue(); games = []; tabGames = null; reviews.clear(); linesMemo.clear();
     profile = { site: 'chesscom', username: '', count: 30, timeClass: 'all' };
@@ -1972,15 +2416,22 @@ export async function start() {
   for (const id of pending) { const g = allGames().find(x => x.id === id); if (g && !reviews.has(id)) startReviewJob(g); }
   if (!jobs.size && pending.length) savePending();
   prevBlunder = await load<number | null>(KEYS.prevBlunder, null);
-  queue = normalizeQueue(await load<Partial<QueueState> | null>(KEYS.queue, null));
+  queue = await loadQueue();
   stack = [report ? 'report' : 'onboard'];
   const openId = qs.get('open'), deep = openId ? LIBRARY.find(o => o.id === openId) : undefined;
   if (deep) { libOpening = deep; stack = ['library', 'opening']; }
-  if (qs.has('open') || qs.has('lang')) history.replaceState(null, '', location.pathname);
+  // the site's "from your own games" box: /?user=name&site=lichess fills the form, ready to press Analyze
+  const qUser = (qs.get('user') ?? '').trim().slice(0, 40);
+  if (qUser && !deep) {
+    profile = { ...profile, username: qUser, site: qs.get('site') === 'lichess' ? 'lichess' : 'chesscom' };
+    stack = report ? ['report', 'onboard'] : ['onboard'];
+  }
+  if (qs.has('open') || qs.has('lang') || qs.has('user')) history.replaceState(null, '', location.pathname);
+  if (await load<boolean>(KEYS.runCredit, false)) runCredit = true; // paid for, but no report came out yet
   if (!deep && await load<boolean>(KEYS.running, false)) {
     // the last analysis was cut off (page reloaded or closed): back to the form, ready to go on
     void save(KEYS.running, false);
-    runCredit = true; // the cut-off run goes on without a new ad
+    runCredit = true; void save(KEYS.runCredit, true); // the cut-off run goes on without a new ad (also after another reload)
     notice = esc(t().resumeRun);
     stack = report ? ['report', 'onboard'] : ['onboard'];
   }

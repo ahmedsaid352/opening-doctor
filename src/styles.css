@@ -53,13 +53,13 @@ button, input, select { font: inherit; color: inherit; }
 :focus-visible { outline: 3px solid var(--amber); outline-offset: 2px; }
 a { color: var(--teal); }
 bdi { unicode-bidi: isolate; }
-bdi.mv { white-space: nowrap; } /* a single move like 5...Qxh4 must never break across lines */
+bdi.mv { white-space: nowrap; padding: 0; font-weight: 600; } /* a single move like 5...Qxh4 must never break across lines */
 [hidden] { display: none !important; }
 
 .topbar {
   position: sticky; inset-block-start: 0; z-index: 5; display: flex; align-items: center; gap: 10px;
-  padding: calc(10px + env(safe-area-inset-top)) 16px 10px; background: color-mix(in srgb, var(--mist) 92%, transparent);
-  backdrop-filter: blur(6px); border-block-end: 1px solid var(--line);
+  padding: calc(10px + env(safe-area-inset-top)) 16px 10px; background: color-mix(in srgb, var(--mist) 97%, transparent);
+  backdrop-filter: blur(20px) saturate(1.6); border-block-end: 1px solid var(--line);
 }
 .topbar h1 { flex: 1; margin: 0; font-size: 17px; font-weight: 600; letter-spacing: .01em; }
 .mark { inline-size: 26px; block-size: 26px; border-radius: 50%; border: 2px solid var(--teal); position: relative; flex: none; }
@@ -206,7 +206,7 @@ tr.small { color: var(--ink-2); }
 .thumbbar { position: fixed; inset-inline: 0; inset-block-end: 0; display: flex; gap: 10px; padding: 12px 16px calc(12px + env(safe-area-inset-bottom)); background: var(--mist); border-block-start: 1px solid var(--line); max-inline-size: 560px; margin-inline: auto; }
 .thumbbar .primary { flex: 1; }
 
-.settings .field { margin-block-end: 18px; }
+.settings .field, .settings .toggle { margin-block-end: 18px; }
 .about { font-size: 15px; } .about li { margin-block-end: 8px; }
 
 @media (prefers-reduced-motion: reduce) { .route, .sq.mark-hint { animation: none; } .bar i { transition: none; } }
@@ -264,9 +264,9 @@ tr.small { color: var(--ink-2); }
 .movestrip { display: flex; align-items: center; gap: 2px; overflow-x: auto; white-space: nowrap; scrollbar-width: none; padding-block: 6px 2px; font-size: 14px; scroll-behavior: smooth; }
 .movestrip::-webkit-scrollbar { display: none; }
 .movestrip .n { color: var(--ink-2); margin-inline: 6px 1px; font-size: 13px; }
-.mv { border: 0; background: none; text-align: start; padding: 6px 6px; border-radius: 4px; cursor: pointer; font-weight: 600; flex: none; }
-.mv sup { font-size: 10px; margin-inline-start: 2px; }
-.mv.now { background: var(--ink); color: var(--mist); }
+.movestrip .mv { border: 0; background: none; text-align: start; padding: 6px 6px; border-radius: 4px; cursor: pointer; font-weight: 600; flex: none; }
+.movestrip .mv sup { font-size: 10px; margin-inline-start: 2px; }
+.movestrip .mv.now { background: var(--ink); color: var(--mist); }
 .cls-t-inaccuracy { color: var(--t-inaccuracy); } .cls-t-mistake { color: var(--t-mistake); } .cls-t-miss { color: var(--t-miss); } .cls-t-blunder { color: var(--t-blunder); }
 .cls-t-brilliant { color: var(--t-brilliant); } .cls-t-great { color: var(--t-great); }
 table.sum td, table.sum th { padding: 5px 4px; }
@@ -434,7 +434,7 @@ table.sum td, table.sum thead th { text-align: center; }
 .streak p { margin: 0; }
 .streak-n { font-weight: 600; font-size: 17px; }
 .progress-line { margin-block-start: 10px; }
-.mistakes .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 8px 0 12px; }
+.mistakes .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin: 8px 0 12px; }
 .mistakes .stats div { background: var(--paper); border: 1px solid var(--line); border-radius: var(--r-m); padding: 10px; text-align: center; }
 .mistakes .stats b { display: block; font-size: 22px; }
 .mistakes .stats span { font-size: 13px; color: var(--ink-2); }
@@ -453,3 +453,144 @@ table.sum td, table.sum thead th { text-align: center; }
 .ag-box .notice { overflow-wrap: anywhere; }
 .ag-btns { flex-wrap: wrap; }
 .ag-dns { display: block; margin-block-start: 8px; color: var(--ink-2); }
+/* openings played only once: one folded line under the table */
+details.once { margin-block-start: 8px; }
+details.once > summary { cursor: pointer; font-size: 14px; color: var(--ink-2); padding-block: 6px; }
+details.once p { margin-block: 6px 0; }
+
+/* round 3 polish (designer review) */
+html { -webkit-tap-highlight-color: transparent; }
+button, .tabbar { -webkit-user-select: none; user-select: none; }
+.lib-card:active, .game-row:active, .tab:active, .card:active { background: color-mix(in srgb, var(--ink) 6%, var(--paper)); }
+.settings .field { display: block; }
+.settings .ghost-btn.wide { margin-block-end: 12px; }
+.toggle { padding-inline: 16px; }
+.hero + .block { border-block-start: 0; padding-block-start: 8px; }
+.shared-mist { display: block; margin-block-start: 16px; }
+.shared-mist p { margin: 0; font-size: 13px; color: var(--ink-2); }
+.shared-mist .chips { margin-block-start: 10px; }
+.opening > .primary { margin-block-end: 24px; }
+.lib-main .tag { justify-self: start; }
+th:not(:first-child), td { font-variant-numeric: tabular-nums; }
+.tab.on span { font-weight: 600; }
+/* end of the day's drills */
+.day-done { display: grid; justify-items: center; text-align: center; gap: 8px; padding: 40px 16px 24px; animation: dd-in .45s cubic-bezier(.2,.8,.2,1.2); }
+.day-done h2 { margin: 8px 0 0; font-size: 26px; }
+.day-done .dd-score { font-size: 17px; font-weight: 600; margin: 0; }
+.streak.big { margin: 0; }
+.streak.big .flame { inline-size: 96px; block-size: 96px; animation: dd-flame 1.4s ease-in-out infinite alternate; }
+@keyframes dd-in { from { opacity: 0; transform: scale(.85); } to { opacity: 1; transform: none; } }
+@keyframes dd-flame { from { transform: scale(1); } to { transform: scale(1.08) rotate(-3deg); } }
+@media (prefers-reduced-motion: reduce) { .day-done, .streak.big .flame { animation: none; } }
+.op-summary { margin: 10px 0 0; display: flex; flex-wrap: wrap; align-items: center; gap: 4px; justify-content: center; color: var(--ink-2); }
+.op-summary .link-btn { min-block-size: 40px; font-weight: 600; }
+.opening > .op-summary + .block { margin-block-start: 8px; }
+
+/* today's drills, done: one line with the flame */
+.drills-today.compact .done-line{display:flex;align-items:center;gap:8px;margin:4px 0 8px;font-weight:600}
+.drills-today.compact .done-line .flame{inline-size:24px;block-size:24px;flex:none;fill:var(--amber);stroke:none}
+.key-label{margin:0 0 4px}
+
+/* the diagnosis above the report */
+.summary{margin:0 0 16px;padding:16px 18px;border-radius:16px;background:var(--paper);border:1px solid var(--line);border-inline-start:4px solid var(--verm)}
+.summary h2{margin:0 0 10px;font-size:1.15rem}
+.summary ol{margin:0;padding-inline-start:1.3em;display:grid;gap:8px}
+.summary li a{color:inherit;text-decoration:none;border-bottom:1px dashed var(--line)}
+.summary .sum-good{margin:12px 0 0;color:var(--good-ink);font-weight:600}
+/* findings during the wait */
+.wait-facts{list-style:none;margin:18px 0 8px;padding:0;display:grid;gap:8px;text-align:start}
+.wait-facts li{padding:10px 12px;border-radius:12px;background:var(--paper);border:1px solid var(--line)}
+.wait-facts li.wf-title{background:none;border:0;padding:0;font-weight:600;color:var(--ink-2)}
+.wait-facts li.new{animation:wf-in .5s ease-out}
+@keyframes wf-in{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+
+/* opening tables: one line, the table behind a tap */
+.tbl-line{margin:2px 0 6px;font-weight:600}
+.tbl-good{color:var(--good-ink);margin:8px 0 0}
+.tbl-weak{color:var(--warn-ink);margin:4px 0 0}
+details.tbl{margin-top:10px}
+details.tbl > summary{cursor:pointer;color:var(--teal-ink);font-weight:600;list-style:none}
+details.tbl > summary::-webkit-details-marker{display:none}
+details.tbl[open] > summary{margin-bottom:8px}
+
+/* the story of a new report: full-screen cards before it */
+.story{position:fixed;inset:0;z-index:60;background:var(--mist);display:flex;flex-direction:column;padding:calc(env(safe-area-inset-top) + 14px) 20px calc(env(safe-area-inset-bottom) + 18px);overflow:auto;animation:wf-in .35s ease-out}
+.st-dots{display:flex;gap:6px;justify-content:center;margin-bottom:10px}
+.st-dots i{flex:1;max-inline-size:56px;block-size:4px;border-radius:2px;background:var(--line)}
+.st-dots i.on{background:var(--teal)}
+.st-skip{position:absolute;inset-inline-end:14px;top:calc(env(safe-area-inset-top) + 24px)}
+.st-card{flex:1;display:flex;flex-direction:column;justify-content:center;gap:12px;max-inline-size:440px;margin:0 auto;inline-size:100%;animation:wf-in .4s ease-out}
+.st-card h2{font-size:1.6rem;margin:0}
+.st-card p{font-size:1.1rem;line-height:1.6;margin:0}
+.st-big{font-size:3.4rem !important;font-weight:700;color:var(--verm);line-height:1.1 !important}
+.st-board{inline-size:100%;max-inline-size:360px;margin:0 auto}
+.st-mistake h2{color:var(--verm)} .st-fix h2{color:var(--good-ink)}
+.st-btns{display:grid;gap:10px;max-inline-size:440px;margin:12px auto 0;inline-size:100%}
+
+/* summary v2: an opening per item, with where to study it */
+.report .who{margin-block-end:20px}
+.summary ol{gap:14px}
+.summary li{padding-block-end:12px;border-bottom:1px solid var(--line)}
+.summary li:last-child{border-bottom:0;padding-block-end:0}
+.summary .sum-name{margin:0;font-size:1.05rem}
+.summary .sum-name span{font-size:.85rem;color:var(--ink-2);margin-inline-start:4px}
+.summary .sum-line{margin:2px 0 0;font-weight:600;color:var(--teal-ink)}
+.summary .small{margin:4px 0 8px;color:var(--ink-2)}
+
+.summary .sum-row{margin-top:8px}
+.summary .sum-row + .sum-row{padding-top:8px;border-top:1px dashed var(--line)}
+.summary .sum-row .chips{flex-wrap:nowrap}
+
+/* summary v3: half a screen. Good news first, one compact row per opening, the rest folded */
+.report .who{margin-block-end:16px}
+.summary{padding:14px 16px}
+.summary .sum-good{margin:0 0 8px;font-size:.95rem}
+.summary h2{margin:0 0 6px;font-size:1.05rem}
+.summary ol.sum-list{list-style:none;padding:0;margin:0;display:block}
+.summary li.sum-row{padding:8px 0;border-bottom:1px solid var(--line);margin:0}
+.summary li.sum-row:last-child{border-bottom:0}
+.summary .sum-row .sum-name{margin:0;font-size:1rem}
+.summary .sum-row .sum-line{margin:0;font-size:.9rem;font-weight:600;color:var(--teal-ink)}
+.summary .sum-row .small{margin:2px 0 6px}
+.summary .sum-act{display:flex;align-items:center;gap:14px}
+.summary .small-btn{min-block-size:36px;padding:6px 14px;font-size:14px;inline-size:auto}
+.summary .link-btn{font-size:14px}
+.summary details.sum-more > summary{cursor:pointer;color:var(--teal-ink);font-weight:600;padding-top:6px;list-style:none}
+.summary details.sum-more > summary::-webkit-details-marker{display:none}
+
+/* summary v4: line buttons inside each opening row, a real button for the example game */
+.summary .sum-lines{display:flex;flex-wrap:wrap;gap:8px;margin:4px 0 8px}
+.summary .line-chip{display:inline-flex;align-items:center;gap:8px;min-block-size:40px;padding:6px 14px;border-radius:999px;border:0;background:var(--teal);color:var(--on-teal);font:inherit;font-size:14px;font-weight:600;cursor:pointer}
+.summary .line-chip span{font-size:18px;line-height:1;opacity:.85}
+[dir="ltr"] .summary .line-chip span{transform:scaleX(-1)}
+.summary .ex-btn{min-block-size:38px;padding:6px 12px;font-size:13px;gap:6px;color:var(--ink-2)}
+.summary .ex-btn svg{inline-size:16px;block-size:16px;fill:none;stroke:currentColor;stroke-width:1.8}
+
+/* summary v5 */
+.report .who{margin-block-end:22px}
+.summary li.sum-row{padding:12px 0;border-bottom:1px solid var(--line)}
+.summary .sum-row + .sum-row{border-top:0}
+.summary .line-chip{padding:8px 14px;text-align:start}
+.summary .line-chip .lc-t{display:flex;flex-direction:column;line-height:1.25}
+.summary .line-chip small{font-weight:400;font-size:12px;opacity:.9}
+.summary .lc-go{font-size:18px}
+.summary .ex-link{display:inline-flex;align-items:center;gap:6px;border:0;background:none;padding:4px 0;color:var(--ink-2);font:inherit;font-size:13px;cursor:pointer}
+.summary .ex-link svg{inline-size:16px;block-size:16px;fill:none;stroke:currentColor;stroke-width:1.8}
+.summary .sum-toggle{display:flex;align-items:center;gap:6px;border:0;background:none;padding:10px 0 0;color:var(--teal-ink);font:inherit;font-weight:600;cursor:pointer}
+.summary .sum-toggle[aria-expanded="true"] span{transform:rotate(180deg)}
+
+/* summary v6: each line is a quiet full-width row (name + hint, "study ›" at the end), not a big pill */
+.summary .sum-lines{display:grid;gap:6px;margin:6px 0 4px}
+.summary .line-chip{display:flex;align-items:center;justify-content:space-between;gap:10px;inline-size:100%;min-block-size:48px;padding:8px 12px;border-radius:12px;border:1px solid transparent;background:var(--teal-soft);color:var(--ink);font:inherit;font-size:15px;font-weight:600;text-align:start;cursor:pointer}
+.summary .line-chip .lc-t{display:flex;flex-direction:column;gap:1px;min-inline-size:0;line-height:1.3}
+.summary .line-chip .lc-t bdi{font-size:15px;font-weight:600;overflow-wrap:anywhere}
+.summary .line-chip small{font-size:12px;font-weight:400;color:var(--ink-2);opacity:1}
+.summary .line-chip .lc-go{flex:none;font-size:14px;font-weight:600;color:var(--teal-ink);opacity:1}
+.summary .line-chip .lc-go span{font-size:16px}
+.summary .line-chip:active{border-color:var(--teal)}
+
+/* line screen: the corrected game's header, with the real game one tap away */
+.line-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 0 0 10px; }
+.line-head .opening-name { margin: 0; }
+.orig-game { display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 6px 12px; font-size: 14px; white-space: nowrap; flex: none; }
+.orig-game svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; }
